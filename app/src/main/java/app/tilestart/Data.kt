@@ -1,1 +1,139 @@
-cGFja2FnZSBhcHAudGlsZXN0YXJ0CgppbXBvcnQgYW5kcm9pZC5jb250ZW50LkNvbnRleHQKaW1wb3J0IGFuZHJvaWQuY29udGVudC5JbnRlbnQKaW1wb3J0IGFuZHJvaWQuY29udGVudC5wbS5QYWNrYWdlTWFuYWdlcgppbXBvcnQgYW5kcm9pZC5ncmFwaGljcy5kcmF3YWJsZS5EcmF3YWJsZQppbXBvcnQgb3JnLmpzb24uSlNPTkFycmF5CmltcG9ydCBvcmcuanNvbi5KU09OT2JqZWN0CgplbnVtIGNsYXNzIFRpbGVTaXplKHZhbCBjb2xTcGFuOiBJbnQsIHZhbCByb3dTcGFuOiBJbnQpIHsKICAgIFNNQUxMKDEsIDEpLAogICAgTUVESVVNKDIsIDIpLAogICAgV0lERSg0LCAyKTsKCiAgICBmdW4gbmV4dCgpOiBUaWxlU2l6ZSA9IHdoZW4gKHRoaXMpIHsKICAgICAgICBTTUFMTCAtPiBNRURJVU0KICAgICAgICBNRURJVU0gLT4gV0lERQogICAgICAgIFdJREUgLT4gU01BTEwKICAgIH0KfQoKZGF0YSBjbGFzcyBUaWxlSXRlbSgKICAgIHZhbCBwa2c6IFN0cmluZywKICAgIHZhbCBzaXplOiBUaWxlU2l6ZSA9IFRpbGVTaXplLk1FRElVTSwKICAgIHZhbCBjb2xvckluZGV4OiBJbnQgPSAwCikKCmRhdGEgY2xhc3MgQXBwSW5mbygKICAgIHZhbCBwa2c6IFN0cmluZywKICAgIHZhbCBsYWJlbDogU3RyaW5nLAogICAgdmFsIGljb246IERyYXdhYmxlCikKCi8qKiBXaW5kb3dzIFBob25lIHN0eWxlIGFjY2VudCBjb2xvcnMgKEFSR0IpLiAqLwp2YWwgVGlsZVBhbGV0dGU6IExpc3Q8SW50PiA9IGxpc3RPZigKICAgIDB4RkYwMDUwRUYudG9JbnQoKSwgLy8gY29iYWx0CiAgICAweEZGMUJBMUUyLnRvSW50KCksIC8vIGN5YW4KICAgIDB4RkYwMEFCQTkudG9JbnQoKSwgLy8gdGVhbAogICAgMHhGRjMzOTkzMy50b0ludCgpLCAvLyBncmVlbgogICAgMHhGRjhDQkYyNi50b0ludCgpLCAvLyBsaW1lCiAgICAweEZGRjA5NjA5LnRvSW50KCksIC8vIG9yYW5nZQogICAgMHhGRkQ4MDA3My50b0ludCgpLCAvLyBtYWdlbnRhCiAgICAweEZGQTIwMEZGLnRvSW50KCksIC8vIHB1cnBsZQogICAgMHhGRkU1MTQwMC50b0ludCgpLCAvLyByZWQKICAgIDB4RkZBMDUwMDAudG9JbnQoKSwgLy8gYnJvd24KICAgIDB4RkY2NDc2ODcudG9JbnQoKSwgLy8gc3RlZWwKICAgIDB4RkYwMEFGRjAudG9JbnQoKSAgLy8gc2t5CikKCm9iamVjdCBBcHBTdG9yZSB7CgogICAgcHJpdmF0ZSBjb25zdCB2YWwgUFJFRlMgPSAidGlsZXN0YXJ0IgogICAgcHJpdmF0ZSBjb25zdCB2YWwgS0VZX1RJTEVTID0gInRpbGVzX2pzb24iCgogICAgZnVuIGxvYWRBcHBzKGNvbnRleHQ6IENvbnRleHQpOiBMaXN0PEFwcEluZm8+IHsKICAgICAgICB2YWwgcG0gPSBjb250ZXh0LnBhY2thZ2VNYW5hZ2VyCiAgICAgICAgdmFsIGludGVudCA9IEludGVudChJbnRlbnQuQUNUSU9OX01BSU4pLmFkZENhdGVnb3J5KEludGVudC5DQVRFR09SWV9MQVVOQ0hFUikKICAgICAgICB2YWwgcmVzb2x2ZWQgPSBwbS5xdWVyeUludGVudEFjdGl2aXRpZXMoaW50ZW50LCBQYWNrYWdlTWFuYWdlci5NQVRDSF9BTEwpCiAgICAgICAgcmV0dXJuIHJlc29sdmVkCiAgICAgICAgICAgIC5tYXBOb3ROdWxsIHsgcmkgLT4KICAgICAgICAgICAgICAgIHZhbCBwa2cgPSByaS5hY3Rpdml0eUluZm8ucGFja2FnZU5hbWUKICAgICAgICAgICAgICAgIGlmIChwa2cgPT0gY29udGV4dC5wYWNrYWdlTmFtZSkgcmV0dXJuQG1hcE5vdE51bGwgbnVsbAogICAgICAgICAgICAgICAgQXBwSW5mbygKICAgICAgICAgICAgICAgICAgICBwa2cgPSBwa2csCiAgICAgICAgICAgICAgICAgICAgbGFiZWwgPSByaS5sb2FkTGFiZWwocG0pLnRvU3RyaW5nKCksCiAgICAgICAgICAgICAgICAgICAgaWNvbiA9IHJpLmxvYWRJY29uKHBtKQogICAgICAgICAgICAgICAgKQogICAgICAgICAgICB9CiAgICAgICAgICAgIC5kaXN0aW5jdEJ5IHsgaXQucGtnIH0KICAgICAgICAgICAgLnNvcnRlZEJ5IHsgaXQubGFiZWwubG93ZXJjYXNlKCkgfQogICAgfQoKICAgIGZ1biBsb2FkVGlsZXMoY29udGV4dDogQ29udGV4dCwgYXBwczogTGlzdDxBcHBJbmZvPik6IE11dGFibGVMaXN0PFRpbGVJdGVtPiB7CiAgICAgICAgdmFsIHByZWZzID0gY29udGV4dC5nZXRTaGFyZWRQcmVmZXJlbmNlcyhQUkVGUywgQ29udGV4dC5NT0RFX1BSSVZBVEUpCiAgICAgICAgdmFsIGpzb24gPSBwcmVmcy5nZXRTdHJpbmcoS0VZX1RJTEVTLCBudWxsKQogICAgICAgIGlmIChqc29uICE9IG51bGwpIHsKICAgICAgICAgICAgdmFsIHJlc3VsdCA9IG11dGFibGVMaXN0T2Y8VGlsZUl0ZW0+KCkKICAgICAgICAgICAgdmFsIGluc3RhbGxlZCA9IGFwcHMubWFwIHsgaXQucGtnIH0udG9TZXQoKQogICAgICAgICAgICB2YWwgYXJyID0gSlNPTkFycmF5KGpzb24pCiAgICAgICAgICAgIGZvciAoaSBpbiAwIHVudGlsIGFyci5sZW5ndGgoKSkgewogICAgICAgICAgICAgICAgdmFsIG8gPSBhcnIuZ2V0SlNPTk9iamVjdChpKQogICAgICAgICAgICAgICAgdmFsIHBrZyA9IG8uZ2V0U3RyaW5nKCJwIikKICAgICAgICAgICAgICAgIGlmIChwa2cgaW4gaW5zdGFsbGVkKSB7CiAgICAgICAgICAgICAgICAgICAgcmVzdWx0ICs9IFRpbGVJdGVtKAogICAgICAgICAgICAgICAgICAgICAgICBwa2cgPSBwa2csCiAgICAgICAgICAgICAgICAgICAgICAgIHNpemUgPSBydW5DYXRjaGluZyB7IFRpbGVTaXplLnZhbHVlT2Yoby5nZXRTdHJpbmcoInMiKSkgfQogICAgICAgICAgICAgICAgICAgICAgICAgICAgLmdldE9yRGVmYXVsdChUaWxlU2l6ZS5NRURJVU0pLAogICAgICAgICAgICAgICAgICAgICAgICBjb2xvckluZGV4ID0gby5vcHRJbnQoImMiLCAwKQogICAgICAgICAgICAgICAgICAgICkKICAgICAgICAgICAgICAgIH0KICAgICAgICAgICAgfQogICAgICAgICAgICBpZiAocmVzdWx0LmlzTm90RW1wdHkoKSkgcmV0dXJuIHJlc3VsdAogICAgICAgIH0KICAgICAgICByZXR1cm4gZGVmYXVsdFRpbGVzKGFwcHMpLnRvTXV0YWJsZUxpc3QoKQogICAgfQoKICAgIGZ1biBzYXZlVGlsZXMoY29udGV4dDogQ29udGV4dCwgdGlsZXM6IExpc3Q8VGlsZUl0ZW0+KSB7CiAgICAgICAgdmFsIGFyciA9IEpTT05BcnJheSgpCiAgICAgICAgdGlsZXMuZm9yRWFjaCB7IHQgLT4KICAgICAgICAgICAgYXJyLnB1dChKU09OT2JqZWN0KCkucHV0KCJwIiwgdC5wa2cpLnB1dCgicyIsIHQuc2l6ZS5uYW1lKS5wdXQoImMiLCB0LmNvbG9ySW5kZXgpKQogICAgICAgIH0KICAgICAgICBjb250ZXh0LmdldFNoYXJlZFByZWZlcmVuY2VzKFBSRUZTLCBDb250ZXh0Lk1PREVfUFJJVkFURSkKICAgICAgICAgICAgLmVkaXQoKS5wdXRTdHJpbmcoS0VZX1RJTEVTLCBhcnIudG9TdHJpbmcoKSkuYXBwbHkoKQogICAgfQoKICAgIHByaXZhdGUgZnVuIGRlZmF1bHRUaWxlcyhhcHBzOiBMaXN0PEFwcEluZm8+KTogTGlzdDxUaWxlSXRlbT4gewogICAgICAgIHZhbCBwcmVmZXJyZWQgPSBsaXN0T2YoCiAgICAgICAgICAgICJjb20uZ29vZ2xlLmFuZHJvaWQuZGlhbGVyIiwKICAgICAgICAgICAgImNvbS5nb29nbGUuYW5kcm9pZC5hcHBzLm1lc3NhZ2luZyIsCiAgICAgICAgICAgICJjb20uYW5kcm9pZC5jaHJvbWUiLAogICAgICAgICAgICAiY29tLmdvb2dsZS5hbmRyb2lkLkdvb2dsZUNhbWVyYSIsCiAgICAgICAgICAgICJjb20uZ29vZ2xlLmFuZHJvaWQuYXBwcy5waG90b3MiLAogICAgICAgICAgICAiY29tLmdvb2dsZS5hbmRyb2lkLmdtIiwKICAgICAgICAgICAgImNvbS5nb29nbGUuYW5kcm9pZC5hcHBzLm1hcHMiLAogICAgICAgICAgICAiY29tLmdvb2dsZS5hbmRyb2lkLnlvdXR1YmUiLAogICAgICAgICAgICAiY29tLmFuZHJvaWQuc2V0dGluZ3MiLAogICAgICAgICAgICAianAubmF2ZXIubGluZS5hbmRyb2lkIgogICAgICAgICkKICAgICAgICB2YWwgYnlQa2cgPSBhcHBzLmFzc29jaWF0ZUJ5IHsgaXQucGtnIH0KICAgICAgICB2YWwgcGlja2VkID0gcHJlZmVycmVkLm1hcE5vdE51bGwgeyBieVBrZ1tpdF0gfS50b011dGFibGVMaXN0KCkKICAgICAgICBpZiAocGlja2VkLnNpemUgPCA4KSB7CiAgICAgICAgICAgIGFwcHMuZmlsdGVyIHsgYSAtPiBwaWNrZWQubm9uZSB7IGl0LnBrZyA9PSBhLnBrZyB9IH0KICAgICAgICAgICAgICAgIC50YWtlKDggLSBwaWNrZWQuc2l6ZSkKICAgICAgICAgICAgICAgIC5mb3JFYWNoIHsgcGlja2VkICs9IGl0IH0KICAgICAgICB9CiAgICAgICAgdmFsIHNpemVzID0gbGlzdE9mKAogICAgICAgICAgICBUaWxlU2l6ZS5NRURJVU0sIFRpbGVTaXplLk1FRElVTSwgVGlsZVNpemUuV0lERSwKICAgICAgICAgICAgVGlsZVNpemUuU01BTEwsIFRpbGVTaXplLlNNQUxMLCBUaWxlU2l6ZS5TTUFMTCwgVGlsZVNpemUuU01BTEwsCiAgICAgICAgICAgIFRpbGVTaXplLk1FRElVTSwgVGlsZVNpemUuTUVESVVNLCBUaWxlU2l6ZS5XSURFCiAgICAgICAgKQogICAgICAgIHJldHVybiBwaWNrZWQudGFrZSgxMCkubWFwSW5kZXhlZCB7IGksIGFwcCAtPgogICAgICAgICAgICBUaWxlSXRlbSgKICAgICAgICAgICAgICAgIHBrZyA9IGFwcC5wa2csCiAgICAgICAgICAgICAgICBzaXplID0gc2l6ZXMuZ2V0T3JFbHNlKGkpIHsgVGlsZVNpemUuTUVESVVNIH0sCiAgICAgICAgICAgICAgICBjb2xvckluZGV4ID0gaSAlIFRpbGVQYWxldHRlLnNpemUKICAgICAgICAgICAgKQogICAgICAgIH0KICAgIH0KfQo=
+package app.tilestart
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.drawable.Drawable
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class TileSize(val colSpan: Int, val rowSpan: Int) {
+    SMALL(1, 1),
+    MEDIUM(2, 2),
+    WIDE(4, 2);
+
+    fun next(): TileSize = when (this) {
+        SMALL -> MEDIUM
+        MEDIUM -> WIDE
+        WIDE -> SMALL
+    }
+}
+
+data class TileItem(
+    val pkg: String,
+    val size: TileSize = TileSize.MEDIUM,
+    val colorIndex: Int = 0
+)
+
+data class AppInfo(
+    val pkg: String,
+    val label: String,
+    val icon: Drawable
+)
+
+/** Windows Phone style accent colors (ARGB). */
+val TilePalette: List<Int> = listOf(
+    0xFF0050EF.toInt(), // cobalt
+    0xFF1BA1E2.toInt(), // cyan
+    0xFF00ABA9.toInt(), // teal
+    0xFF339933.toInt(), // green
+    0xFF8CBF26.toInt(), // lime
+    0xFFF09609.toInt(), // orange
+    0xFFD80073.toInt(), // magenta
+    0xFFA200FF.toInt(), // purple
+    0xFFE51400.toInt(), // red
+    0xFFA05000.toInt(), // brown
+    0xFF647687.toInt(), // steel
+    0xFF00AFF0.toInt()  // sky
+)
+
+object AppStore {
+
+    private const val PREFS = "tilestart"
+    private const val KEY_TILES = "tiles_json"
+
+    fun loadApps(context: Context): List<AppInfo> {
+        val pm = context.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolved = pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+        return resolved
+            .mapNotNull { ri ->
+                val pkg = ri.activityInfo.packageName
+                if (pkg == context.packageName) return@mapNotNull null
+                AppInfo(
+                    pkg = pkg,
+                    label = ri.loadLabel(pm).toString(),
+                    icon = ri.loadIcon(pm)
+                )
+            }
+            .distinctBy { it.pkg }
+            .sortedBy { it.label.lowercase() }
+    }
+
+    fun loadTiles(context: Context, apps: List<AppInfo>): MutableList<TileItem> {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val json = prefs.getString(KEY_TILES, null)
+        if (json != null) {
+            val result = mutableListOf<TileItem>()
+            val installed = apps.map { it.pkg }.toSet()
+            val arr = JSONArray(json)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val pkg = o.getString("p")
+                if (pkg in installed) {
+                    result += TileItem(
+                        pkg = pkg,
+                        size = runCatching { TileSize.valueOf(o.getString("s")) }
+                            .getOrDefault(TileSize.MEDIUM),
+                        colorIndex = o.optInt("c", 0)
+                    )
+                }
+            }
+            if (result.isNotEmpty()) return result
+        }
+        return defaultTiles(apps).toMutableList()
+    }
+
+    fun saveTiles(context: Context, tiles: List<TileItem>) {
+        val arr = JSONArray()
+        tiles.forEach { t ->
+            arr.put(JSONObject().put("p", t.pkg).put("s", t.size.name).put("c", t.colorIndex))
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_TILES, arr.toString()).apply()
+    }
+
+    private fun defaultTiles(apps: List<AppInfo>): List<TileItem> {
+        val preferred = listOf(
+            "com.google.android.dialer",
+            "com.google.android.apps.messaging",
+            "com.android.chrome",
+            "com.google.android.GoogleCamera",
+            "com.google.android.apps.photos",
+            "com.google.android.gm",
+            "com.google.android.apps.maps",
+            "com.google.android.youtube",
+            "com.android.settings",
+            "jp.naver.line.android"
+        )
+        val byPkg = apps.associateBy { it.pkg }
+        val picked = preferred.mapNotNull { byPkg[it] }.toMutableList()
+        if (picked.size < 8) {
+            apps.filter { a -> picked.none { it.pkg == a.pkg } }
+                .take(8 - picked.size)
+                .forEach { picked += it }
+        }
+        val sizes = listOf(
+            TileSize.MEDIUM, TileSize.MEDIUM, TileSize.WIDE,
+            TileSize.SMALL, TileSize.SMALL, TileSize.SMALL, TileSize.SMALL,
+            TileSize.MEDIUM, TileSize.MEDIUM, TileSize.WIDE
+        )
+        return picked.take(10).mapIndexed { i, app ->
+            TileItem(
+                pkg = app.pkg,
+                size = sizes.getOrElse(i) { TileSize.MEDIUM },
+                colorIndex = i % TilePalette.size
+            )
+        }
+    }
+}

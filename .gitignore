@@ -1,1 +1,6 @@
-LmdyYWRsZS8KYnVpbGQvCmFwcC9idWlsZC8KbG9jYWwucHJvcGVydGllcwoqLmltbAouaWRlYS8K
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
