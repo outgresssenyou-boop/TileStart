@@ -8,6 +8,7 @@ plugins {
 android {
     namespace = "app.tilestart"
     compileSdk = 37
+    compileSdkMinor = 2
 
     defaultConfig {
         applicationId = "app.tilestart"
