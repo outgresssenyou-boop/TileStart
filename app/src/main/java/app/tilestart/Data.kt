@@ -197,7 +197,7 @@ object AppStore {
             placed += TileItem(
                 pkg = app.pkg,
                 size = size,
-                colorIndex = i % TilePalette.size,
+                colorIndex = 0,
                 col = c,
                 row = r
             )
