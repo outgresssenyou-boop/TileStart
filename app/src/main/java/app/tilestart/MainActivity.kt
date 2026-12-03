@@ -19,7 +19,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +38,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -52,15 +55,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -90,6 +96,7 @@ fun TileStartApp() {
     val pagerState = rememberPagerState(pageCount = { 2 })
     val scope = rememberCoroutineScope()
     var menuTile by remember { mutableStateOf<TileItem?>(null) }
+    var tilesDragging by remember { mutableStateOf(false) }
 
     // ---- Widget hosting ----
     val widgets = remember { WidgetHostManager(context) }
@@ -98,14 +105,17 @@ fun TileStartApp() {
         onDispose { widgets.stop() }
     }
     var pendingWidgetId by remember { mutableStateOf(-1) }
+    var pendingWidgetPkg by remember { mutableStateOf<String?>(null) }
 
     fun persist() = AppStore.saveTiles(context, tiles)
 
     fun finishAddWidget(id: Int) {
-        val info = widgets.info(id)
-        if (info != null) {
+        // Prefer the live provider info; fall back to the package captured
+        // at pick time so the tile is never dropped silently.
+        val pkg = widgets.info(id)?.provider?.packageName ?: pendingWidgetPkg
+        if (pkg != null) {
             tiles += TileItem(
-                pkg = info.provider.packageName,
+                pkg = pkg,
                 size = TileSize.WIDE,
                 colorIndex = tiles.size % TilePalette.size,
                 widgetId = id
@@ -120,11 +130,13 @@ fun TileStartApp() {
             ).show()
         }
         pendingWidgetId = -1
+        pendingWidgetPkg = null
     }
 
     fun cancelAddWidget(id: Int, reason: String? = null) {
         if (id >= 0) widgets.delete(id)
         pendingWidgetId = -1
+        pendingWidgetPkg = null
         if (reason != null) {
             Toast.makeText(context, reason, Toast.LENGTH_LONG).show()
         }
@@ -168,14 +180,27 @@ fun TileStartApp() {
     val pickLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val id = result.data
+        if (result.resultCode != Activity.RESULT_OK) {
+            // The user backed out of the picker: clean up silently.
+            cancelAddWidget(pendingWidgetId)
+            return@rememberLauncherForActivityResult
+        }
+        // Some pickers do not echo the id back; fall back to the id we
+        // allocated before launching the picker.
+        val pickedId = result.data
             ?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1) ?: -1
-        if (result.resultCode != Activity.RESULT_OK || id < 0) {
-            cancelAddWidget(if (id >= 0) id else pendingWidgetId)
+        val id = if (pickedId >= 0) pickedId else pendingWidgetId
+        if (id < 0) {
+            cancelAddWidget(-1, "ウィジェットIDを取得できませんでした")
             return@rememberLauncherForActivityResult
         }
         pendingWidgetId = id
-        val provider = widgets.info(id)?.provider
+        // getAppWidgetInfo can still be null right after picking on some
+        // devices; the result intent may carry the provider instead.
+        val extraProvider = result.data?.extras
+            ?.get(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER) as? ComponentName
+        val provider = widgets.info(id)?.provider ?: extraProvider
+        pendingWidgetPkg = provider?.packageName
         when {
             provider == null -> cancelAddWidget(id, "ウィジェット情報を取得できませんでした")
             widgets.bind(id, provider) -> proceedToConfigOrFinish(id)
@@ -209,7 +234,11 @@ fun TileStartApp() {
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize(),
+            userScrollEnabled = !tilesDragging
+        ) { page ->
             if (page == 0) {
                 StartScreen(
                     tiles = tiles,
@@ -218,7 +247,13 @@ fun TileStartApp() {
                     onTileClick = { launch(it.pkg) },
                     onTileLongClick = { menuTile = it },
                     onShowApps = { scope.launch { pagerState.animateScrollToPage(1) } },
-                    onAddWidget = { startAddWidget() }
+                    onAddWidget = { startAddWidget() },
+                    onMoveTile = { from, to ->
+                        val t = tiles.removeAt(from)
+                        tiles.add(to, t)
+                    },
+                    onDragFinished = { persist() },
+                    onDraggingChanged = { tilesDragging = it }
                 )
             } else {
                 AppListScreen(
@@ -291,7 +326,10 @@ fun StartScreen(
     onTileClick: (TileItem) -> Unit,
     onTileLongClick: (TileItem) -> Unit,
     onShowApps: () -> Unit,
-    onAddWidget: () -> Unit
+    onAddWidget: () -> Unit,
+    onMoveTile: (Int, Int) -> Unit,
+    onDragFinished: () -> Unit,
+    onDraggingChanged: (Boolean) -> Unit
 ) {
     // Windows Phone "turnstile" exit animation: on tap, tiles flip away
     // in a left-to-right cascade, then the app launches.
@@ -313,6 +351,20 @@ fun StartScreen(
             flipping = false
         }
     }
+
+    // Long-press drag to reorder app tiles. A long-press released without
+    // moving opens the tile menu instead.
+    val gridState = rememberLazyGridState()
+    var draggingPkg by remember { mutableStateOf<String?>(null) }
+    var dragStartOffset by remember { mutableStateOf(Offset.Zero) }
+    var dragAcc by remember { mutableStateOf(Offset.Zero) }
+    var dragStartIndex by remember { mutableStateOf(-1) }
+    var dragStartTime by remember { mutableStateOf(0L) }
+
+    fun layoutOffsetOf(index: Int): Offset? =
+        gridState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.index == index }
+            ?.let { Offset(it.offset.x.toFloat(), it.offset.y.toFloat()) }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -337,6 +389,7 @@ fun StartScreen(
         }
         LazyVerticalGrid(
             columns = GridCells.Fixed(6),
+            state = gridState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(10.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -344,6 +397,7 @@ fun StartScreen(
         ) {
             itemsIndexed(
                 tiles,
+                key = { _, tile -> tile.pkg + "#" + tile.widgetId },
                 span = { _, tile -> GridItemSpan(tile.size.colSpan) }
             ) { index, tile ->
                 if (tile.widgetId >= 0) {
@@ -381,14 +435,114 @@ fun StartScreen(
                 } else {
                     val app = appsByPkg[tile.pkg]
                     if (app != null) {
-                        TileView(
-                            tile = tile,
-                            app = app,
-                            index = index,
-                            flipProgress = flip.value,
-                            onClick = { onTileTap(tile) },
-                            onLongClick = { onTileLongClick(tile) }
-                        )
+                        val isDragging = draggingPkg == tile.pkg
+                        val translation = if (isDragging) {
+                            (dragStartOffset + dragAcc) -
+                                (layoutOffsetOf(index) ?: Offset.Zero)
+                        } else {
+                            Offset.Zero
+                        }
+                        Box(
+                            Modifier
+                                .zIndex(if (isDragging) 1f else 0f)
+                                .graphicsLayer {
+                                    translationX = translation.x
+                                    translationY = translation.y
+                                }
+                                .pointerInput(tile.pkg) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = {
+                                            onDraggingChanged(true)
+                                            draggingPkg = tile.pkg
+                                            dragStartIndex =
+                                                tiles.indexOfFirst {
+                                                    it.pkg == tile.pkg &&
+                                                        it.widgetId < 0
+                                                }
+                                            dragStartOffset =
+                                                layoutOffsetOf(dragStartIndex)
+                                                    ?: Offset.Zero
+                                            dragAcc = Offset.Zero
+                                            dragStartTime =
+                                                System.currentTimeMillis()
+                                        },
+                                        onDrag = { change, amount ->
+                                            change.consume()
+                                            dragAcc += amount
+                                            val di = tiles.indexOfFirst {
+                                                it.pkg == tile.pkg &&
+                                                    it.widgetId < 0
+                                            }
+                                            if (di < 0) {
+                                                return@detectDragGesturesAfterLongPress
+                                            }
+                                            val infos =
+                                                gridState.layoutInfo
+                                                    .visibleItemsInfo
+                                            val dragInfo = infos
+                                                .firstOrNull { it.index == di }
+                                                ?: return@detectDragGesturesAfterLongPress
+                                            val topLeft =
+                                                dragStartOffset + dragAcc
+                                            val centerX = topLeft.x +
+                                                dragInfo.size.width / 2f
+                                            val centerY = topLeft.y +
+                                                dragInfo.size.height / 2f
+                                            val target = infos.firstOrNull {
+                                                it.index != di &&
+                                                    centerX >= it.offset.x &&
+                                                    centerX <
+                                                        it.offset.x + it.size.width &&
+                                                    centerY >= it.offset.y &&
+                                                    centerY <
+                                                        it.offset.y + it.size.height
+                                            }
+                                            if (target != null) {
+                                                val targetOffset = Offset(
+                                                    target.offset.x.toFloat(),
+                                                    target.offset.y.toFloat()
+                                                )
+                                                onMoveTile(di, target.index)
+                                                dragAcc -=
+                                                    targetOffset - dragStartOffset
+                                                dragStartOffset = targetOffset
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            val endIndex = tiles.indexOfFirst {
+                                                it.pkg == tile.pkg &&
+                                                    it.widgetId < 0
+                                            }
+                                            val moved = endIndex >= 0 &&
+                                                dragStartIndex >= 0 &&
+                                                endIndex != dragStartIndex
+                                            val quick = System.currentTimeMillis() -
+                                                dragStartTime < 700
+                                            if (!moved && quick &&
+                                                dragAcc.getDistance() < 30f
+                                            ) {
+                                                onTileLongClick(tile)
+                                            } else if (moved) {
+                                                onDragFinished()
+                                            }
+                                            draggingPkg = null
+                                            onDraggingChanged(false)
+                                        },
+                                        onDragCancel = {
+                                            draggingPkg = null
+                                            onDraggingChanged(false)
+                                        }
+                                    )
+                                }
+                        ) {
+                            TileView(
+                                tile = tile,
+                                app = app,
+                                index = index,
+                                flipProgress = flip.value,
+                                onClick = { onTileTap(tile) }
+                            )
+                        }
                     }
                 }
             }
@@ -403,8 +557,7 @@ fun TileView(
     app: AppInfo,
     index: Int,
     flipProgress: Float,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onClick: () -> Unit
 ) {
     val iconBitmap = remember(app.pkg) { app.icon.toBitmap().asImageBitmap() }
     val bg = Color(TilePalette[tile.colorIndex % TilePalette.size])
@@ -420,7 +573,7 @@ fun TileView(
                 alpha = 1f - p * 0.35f
             }
             .background(bg)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .clickable(onClick = onClick)
     ) {
         if (tile.size == TileSize.SMALL) {
             Image(
