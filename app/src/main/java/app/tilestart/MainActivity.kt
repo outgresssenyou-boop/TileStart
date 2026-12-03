@@ -207,10 +207,19 @@ fun TileStartApp() {
     fun proceedToConfigOrFinish(id: Int) {
         val configure: ComponentName? = widgets.info(id)?.configure
         if (configure != null) {
-            configLauncher.launch(
-                Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
-                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-            )
+            // The configure activity must be addressed explicitly by
+            // component: an implicit ACTION_APPWIDGET_CONFIGURE intent
+            // does not resolve to it (Google Photos' widget setup is
+            // the classic case). If it still cannot be launched, place
+            // the widget anyway instead of dropping the whole add.
+            val launched = runCatching {
+                configLauncher.launch(
+                    Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
+                        .setComponent(configure)
+                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                )
+            }.isSuccess
+            if (!launched) finishAddWidget(id)
         } else {
             finishAddWidget(id)
         }
