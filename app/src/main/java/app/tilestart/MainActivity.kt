@@ -123,7 +123,7 @@ fun TileStartApp() {
     val scope = rememberCoroutineScope()
     var menuTile by remember { mutableStateOf<TileItem?>(null) }
     var colorTile by remember { mutableStateOf<TileItem?>(null) }
-    var bgChoice by remember { mutableStateOf(TileStore.loadBg(context)) }
+    var bgChoice by remember { mutableStateOf(AppStore.loadBg(context)) }
     var showBgDialog by remember { mutableStateOf(false) }
     var tilesDragging by remember { mutableStateOf(false) }
 
@@ -395,7 +395,7 @@ fun TileStartApp() {
             current = bgChoice,
             onPick = { idx ->
                 bgChoice = idx
-                TileStore.saveBg(context, idx)
+                AppStore.saveBg(context, idx)
                 showBgDialog = false
             },
             onDismiss = { showBgDialog = false }
