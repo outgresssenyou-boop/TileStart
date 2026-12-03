@@ -169,11 +169,17 @@ fun TileStartApp() {
     ) { result ->
         val id = pendingWidgetId
         if (id >= 0) {
-            if (result.resultCode == Activity.RESULT_OK) proceedToConfigOrFinish(id)
-            else cancelAddWidget(
-                id,
-                "ウィジェットの追加が許可されませんでした。TileStartをデフォルトのホームアプリに設定してから試してください"
-            )
+            when {
+                result.resultCode == Activity.RESULT_OK ->
+                    proceedToConfigOrFinish(id)
+                // Even if the bind screen reports a cancel, the widget may
+                // already be bound (e.g. by the picker): proceed if so.
+                widgets.info(id) != null -> proceedToConfigOrFinish(id)
+                else -> cancelAddWidget(
+                    id,
+                    "ウィジェットの追加が許可されませんでした"
+                )
+            }
         }
     }
 
@@ -199,15 +205,30 @@ fun TileStartApp() {
         // devices; the result intent may carry the provider instead.
         val extraProvider = result.data?.extras
             ?.get(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER) as? ComponentName
-        val provider = widgets.info(id)?.provider ?: extraProvider
+        val info = widgets.info(id)
+        val providerInfo = info ?: extraProvider?.let { widgets.providerInfoFor(it) }
+        val provider = info?.provider ?: extraProvider
         pendingWidgetPkg = provider?.packageName
         when {
-            provider == null -> cancelAddWidget(id, "ウィジェット情報を取得できませんでした")
+            provider == null ->
+                cancelAddWidget(id, "ウィジェット情報を取得できませんでした")
+            // If the provider info resolves, the system picker has already
+            // bound the widget for us. Do NOT call bind() here: its
+            // permission check can return false for an already-bound
+            // widget and send us into a bind screen that cancels.
+            info != null -> proceedToConfigOrFinish(id)
             widgets.bind(id, provider) -> proceedToConfigOrFinish(id)
             else -> bindLauncher.launch(
-                Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
-                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider)
+                Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider)
+                    if (providerInfo != null) {
+                        putExtra(
+                            AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE,
+                            providerInfo.profile
+                        )
+                    }
+                }
             )
         }
     }
@@ -353,11 +374,13 @@ fun StartScreen(
     }
 
     // Long-press drag to reorder app tiles. A long-press released without
-    // moving opens the tile menu instead.
+    // moving opens the tile menu instead. The dragged tile's visual
+    // position is tracked absolutely (dragVisual) so list reflows during
+    // the drag cannot corrupt the drop target calculation.
     val gridState = rememberLazyGridState()
     var draggingPkg by remember { mutableStateOf<String?>(null) }
-    var dragStartOffset by remember { mutableStateOf(Offset.Zero) }
-    var dragAcc by remember { mutableStateOf(Offset.Zero) }
+    var dragVisual by remember { mutableStateOf(Offset.Zero) }
+    var dragDistance by remember { mutableStateOf(0f) }
     var dragStartIndex by remember { mutableStateOf(-1) }
     var dragStartTime by remember { mutableStateOf(0L) }
 
@@ -365,6 +388,35 @@ fun StartScreen(
         gridState.layoutInfo.visibleItemsInfo
             .firstOrNull { it.index == index }
             ?.let { Offset(it.offset.x.toFloat(), it.offset.y.toFloat()) }
+
+    // Index of the visible item that overlaps the dragged tile's visual
+    // rect the most, or null when it overlaps nothing (yet).
+    fun overlapTargetIndex(draggedIndex: Int): Int? {
+        val infos = gridState.layoutInfo.visibleItemsInfo
+        val dragInfo = infos.firstOrNull { it.index == draggedIndex }
+            ?: return null
+        val left = dragVisual.x
+        val top = dragVisual.y
+        val right = left + dragInfo.size.width
+        val bottom = top + dragInfo.size.height
+        var best: Int? = null
+        var bestArea = 0
+        for (item in infos) {
+            if (item.index == draggedIndex) continue
+            val overlapW = minOf(right, (item.offset.x + item.size.width).toFloat()) -
+                maxOf(left, item.offset.x.toFloat())
+            val overlapH = minOf(bottom, (item.offset.y + item.size.height).toFloat()) -
+                maxOf(top, item.offset.y.toFloat())
+            if (overlapW > 0 && overlapH > 0) {
+                val area = (overlapW * overlapH).toInt()
+                if (area > bestArea) {
+                    bestArea = area
+                    best = item.index
+                }
+            }
+        }
+        return best
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -437,8 +489,7 @@ fun StartScreen(
                     if (app != null) {
                         val isDragging = draggingPkg == tile.pkg
                         val translation = if (isDragging) {
-                            (dragStartOffset + dragAcc) -
-                                (layoutOffsetOf(index) ?: Offset.Zero)
+                            dragVisual - (layoutOffsetOf(index) ?: Offset.Zero)
                         } else {
                             Offset.Zero
                         }
@@ -459,56 +510,49 @@ fun StartScreen(
                                                     it.pkg == tile.pkg &&
                                                         it.widgetId < 0
                                                 }
-                                            dragStartOffset =
+                                            dragVisual =
                                                 layoutOffsetOf(dragStartIndex)
                                                     ?: Offset.Zero
-                                            dragAcc = Offset.Zero
+                                            dragDistance = 0f
                                             dragStartTime =
                                                 System.currentTimeMillis()
                                         },
                                         onDrag = { change, amount ->
                                             change.consume()
-                                            dragAcc += amount
+                                            dragVisual += amount
+                                            dragDistance += amount.getDistance()
                                             val di = tiles.indexOfFirst {
                                                 it.pkg == tile.pkg &&
                                                     it.widgetId < 0
                                             }
-                                            if (di < 0) {
-                                                return@detectDragGesturesAfterLongPress
-                                            }
-                                            val infos =
-                                                gridState.layoutInfo
-                                                    .visibleItemsInfo
-                                            val dragInfo = infos
-                                                .firstOrNull { it.index == di }
-                                                ?: return@detectDragGesturesAfterLongPress
-                                            val topLeft =
-                                                dragStartOffset + dragAcc
-                                            val centerX = topLeft.x +
-                                                dragInfo.size.width / 2f
-                                            val centerY = topLeft.y +
-                                                dragInfo.size.height / 2f
-                                            val target = infos.firstOrNull {
-                                                it.index != di &&
-                                                    centerX >= it.offset.x &&
-                                                    centerX <
-                                                        it.offset.x + it.size.width &&
-                                                    centerY >= it.offset.y &&
-                                                    centerY <
-                                                        it.offset.y + it.size.height
-                                            }
-                                            if (target != null) {
-                                                val targetOffset = Offset(
-                                                    target.offset.x.toFloat(),
-                                                    target.offset.y.toFloat()
-                                                )
-                                                onMoveTile(di, target.index)
-                                                dragAcc -=
-                                                    targetOffset - dragStartOffset
-                                                dragStartOffset = targetOffset
+                                            if (di >= 0) {
+                                                val target =
+                                                    overlapTargetIndex(di)
+                                                if (target != null &&
+                                                    target != di
+                                                ) {
+                                                    onMoveTile(di, target)
+                                                }
                                             }
                                         },
                                         onDragEnd = {
+                                            // Final commit: even if the live
+                                            // swaps missed the drop point,
+                                            // land the tile where it was
+                                            // released.
+                                            val di = tiles.indexOfFirst {
+                                                it.pkg == tile.pkg &&
+                                                    it.widgetId < 0
+                                            }
+                                            if (di >= 0) {
+                                                val target =
+                                                    overlapTargetIndex(di)
+                                                if (target != null &&
+                                                    target != di
+                                                ) {
+                                                    onMoveTile(di, target)
+                                                }
+                                            }
                                             val endIndex = tiles.indexOfFirst {
                                                 it.pkg == tile.pkg &&
                                                     it.widgetId < 0
@@ -519,7 +563,7 @@ fun StartScreen(
                                             val quick = System.currentTimeMillis() -
                                                 dragStartTime < 700
                                             if (!moved && quick &&
-                                                dragAcc.getDistance() < 30f
+                                                dragDistance < 30f
                                             ) {
                                                 onTileLongClick(tile)
                                             } else if (moved) {

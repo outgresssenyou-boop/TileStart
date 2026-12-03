@@ -22,6 +22,8 @@ class WidgetHostManager(context: Context) {
     fun allocate(): Int = host.allocateAppWidgetId()
     fun delete(id: Int) = host.deleteAppWidgetId(id)
     fun info(id: Int): AppWidgetProviderInfo? = manager.getAppWidgetInfo(id)
+    fun providerInfoFor(component: ComponentName): AppWidgetProviderInfo? =
+        manager.getInstalledProviders().firstOrNull { it.provider == component }
     fun bind(id: Int, provider: ComponentName): Boolean =
         manager.bindAppWidgetIdIfAllowed(id, provider, null)
 
