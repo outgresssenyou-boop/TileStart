@@ -1084,7 +1084,7 @@ fun StartScreen(
                                         rotationY =
                                             if (isDragged) 0f
                                             else tiltYState.floatValue
-                                        cameraDistance = 10f * density
+                                        cameraDistance = 10f * this.density
                                     }
                             ) {
                             if (tile.widgetId >= 0) {
