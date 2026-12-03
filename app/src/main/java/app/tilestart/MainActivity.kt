@@ -7,6 +7,9 @@ import android.graphics.drawable.Drawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -26,7 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -44,12 +47,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -172,6 +177,27 @@ fun StartScreen(
     onTileLongClick: (TileItem) -> Unit,
     onShowApps: () -> Unit
 ) {
+    // Windows Phone "turnstile" exit animation: on tap, tiles flip away
+    // in a left-to-right cascade, then the app launches.
+    val flip = remember { Animatable(0f) }
+    val flipScope = rememberCoroutineScope()
+    var flipping by remember { mutableStateOf(false) }
+
+    fun onTileTap(tile: TileItem) {
+        if (flipping) return
+        flipping = true
+        flipScope.launch {
+            flip.animateTo(
+                1f,
+                tween(durationMillis = 550, easing = FastOutSlowInEasing)
+            )
+            onTileClick(tile)
+            delay(350)
+            flip.snapTo(0f)
+            flipping = false
+        }
+    }
+
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier
@@ -197,13 +223,18 @@ fun StartScreen(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            items(tiles, span = { tile -> GridItemSpan(tile.size.colSpan) }) { tile ->
+            itemsIndexed(
+                tiles,
+                span = { _, tile -> GridItemSpan(tile.size.colSpan) }
+            ) { index, tile ->
                 val app = appsByPkg[tile.pkg]
                 if (app != null) {
                     TileView(
                         tile = tile,
                         app = app,
-                        onClick = { onTileClick(tile) },
+                        index = index,
+                        flipProgress = flip.value,
+                        onClick = { onTileTap(tile) },
                         onLongClick = { onTileLongClick(tile) }
                     )
                 }
@@ -217,14 +248,24 @@ fun StartScreen(
 fun TileView(
     tile: TileItem,
     app: AppInfo,
+    index: Int,
+    flipProgress: Float,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
     val iconBitmap = remember(app.pkg) { app.icon.toBitmap().asImageBitmap() }
     val bg = Color(TilePalette[tile.colorIndex % TilePalette.size])
+    // Per-tile stagger: columns sweep first, rows follow slightly.
+    val delayFrac = ((index % 6) * 0.05f + (index / 6) * 0.02f).coerceAtMost(0.5f)
+    val p = ((flipProgress - delayFrac) / 0.5f).coerceIn(0f, 1f)
     Box(
         Modifier
             .aspectRatio(tile.size.colSpan.toFloat() / tile.size.rowSpan.toFloat())
+            .graphicsLayer {
+                rotationY = p * 90f
+                cameraDistance = 14f * density
+                alpha = 1f - p * 0.35f
+            }
             .background(bg)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
