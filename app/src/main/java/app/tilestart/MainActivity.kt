@@ -788,8 +788,18 @@ fun StartScreen(
                 if (neutralPitch == null) {
                     neutralPitch = pitch
                     neutralRoll = roll
+                } else {
+                    // Slowly track the holding pose. Without this, a
+                    // neutral captured while the phone lay flat leaves
+                    // one axis saturated at the clamp (no visible tilt).
+                    neutralPitch =
+                        neutralPitch!! + (pitch - neutralPitch!!) * 0.003f
+                    neutralRoll =
+                        neutralRoll!! + (roll - neutralRoll!!) * 0.003f
                 }
-                val targetX = ((pitch - (neutralPitch ?: pitch)))
+                // Pitch gets a gain: forward/back tilt reads weaker
+                // than roll on a flat tile, so scale it up a little.
+                val targetX = ((pitch - (neutralPitch ?: pitch)) * 1.3f)
                     .coerceIn(-13f, 13f)
                 val targetY = ((roll - (neutralRoll ?: roll)))
                     .coerceIn(-13f, 13f)
@@ -1240,7 +1250,6 @@ fun StartScreen(
         ) {
             DockButton(kind = 0, editActive = false, onClick = onShowApps)
             DockButton(kind = 1, editActive = false, onClick = onAddWidget)
-            DockButton(kind = 2, editActive = false, onClick = onShowBackground)
             DockButton(
                 kind = 3,
                 editActive = editMode,
