@@ -34,6 +34,9 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -60,12 +63,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -137,6 +143,9 @@ fun TileStartApp() {
     var bgChoice by remember { mutableStateOf(AppStore.loadBg(context)) }
     var showBgDialog by remember { mutableStateOf(false) }
     var tilesDragging by remember { mutableStateOf(false) }
+    var lockTiles by remember { mutableStateOf(AppStore.loadLock(context)) }
+    var tiltEnabled by remember { mutableStateOf(AppStore.loadTilt(context)) }
+    var showSettings by remember { mutableStateOf(false) }
 
     // ---- Widget hosting ----
     val widgets = remember { WidgetHostManager(context) }
@@ -303,7 +312,9 @@ fun TileStartApp() {
     ) {
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.statusBars),
             userScrollEnabled = !tilesDragging
         ) { page ->
             if (page == 0) {
@@ -316,6 +327,9 @@ fun TileStartApp() {
                     onShowApps = { scope.launch { pagerState.animateScrollToPage(1) } },
                     onAddWidget = { startAddWidget() },
                     onShowBackground = { showBgDialog = true },
+                    locked = lockTiles,
+                    tiltEnabled = tiltEnabled,
+                    onShowSettings = { showSettings = true },
                     onRelocate = { tile, c, r ->
                         val i = tiles.indexOfFirst { it.key == tile.key }
                         if (i >= 0) tiles[i] = tiles[i].copy(col = c, row = r)
@@ -344,6 +358,26 @@ fun TileStartApp() {
                 )
             }
         }
+    }
+
+    if (showSettings) {
+        SettingsScreen(
+            lockTiles = lockTiles,
+            onLockChange = {
+                lockTiles = it
+                AppStore.saveLock(context, it)
+            },
+            tiltEnabled = tiltEnabled,
+            onTiltChange = {
+                tiltEnabled = it
+                AppStore.saveTilt(context, it)
+            },
+            onShowBackground = {
+                showSettings = false
+                showBgDialog = true
+            },
+            onClose = { showSettings = false }
+        )
     }
 
     menuTile?.let { tile ->
@@ -404,7 +438,12 @@ fun TileStartApp() {
 
 /** Dock icon button: simple white line icons drawn on a Canvas. */
 @Composable
-fun DockButton(kind: Int, editActive: Boolean, onClick: () -> Unit) {
+fun DockButton(
+    kind: Int,
+    editActive: Boolean,
+    onClick: () -> Unit,
+    dimmed: Boolean = false
+) {
     Box(
         Modifier
             .size(52.dp)
@@ -413,7 +452,8 @@ fun DockButton(kind: Int, editActive: Boolean, onClick: () -> Unit) {
         contentAlignment = Alignment.Center
     ) {
         Canvas(Modifier.size(26.dp)) {
-            val white = Color.White
+            val white =
+                if (dimmed) Color.White.copy(alpha = 0.35f) else Color.White
             val stroke = Stroke(
                 width = 2.dp.toPx(),
                 cap = StrokeCap.Round,
@@ -483,6 +523,25 @@ fun DockButton(kind: Int, editActive: Boolean, onClick: () -> Unit) {
                     }
                     drawPath(path, white)
                 }
+                4 -> {
+                    // Settings: three slider rows with knobs.
+                    val rows = listOf(0.28f to 0.62f, 0.52f to 0.36f, 0.76f to 0.58f)
+                    for ((fy, knob) in rows) {
+                        val y = size.height * fy
+                        drawLine(
+                            white,
+                            Offset(size.width * 0.12f, y),
+                            Offset(size.width * 0.88f, y),
+                            stroke.width,
+                            StrokeCap.Round
+                        )
+                        drawCircle(
+                            white,
+                            3.4.dp.toPx(),
+                            Offset(size.width * knob, y)
+                        )
+                    }
+                }
                 else -> {
                     if (editActive) {
                         // Done: check mark.
@@ -505,6 +564,90 @@ fun DockButton(kind: Int, editActive: Boolean, onClick: () -> Unit) {
                         drawPath(path, white, style = stroke)
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Full-screen settings overlay (opened from the dock gear icon). */
+@Composable
+fun SettingsScreen(
+    lockTiles: Boolean,
+    onLockChange: (Boolean) -> Unit,
+    tiltEnabled: Boolean,
+    onTiltChange: (Boolean) -> Unit,
+    onShowBackground: () -> Unit,
+    onClose: () -> Unit
+) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xFF202020))
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(20.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onClose) {
+                    Text("← 戻る", color = Color.White, fontSize = 16.sp)
+                }
+                Text(
+                    "設定",
+                    color = Color.White,
+                    fontSize = 20.sp,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
+            Spacer(Modifier.height(20.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "パネルを固定する",
+                        color = Color.White,
+                        fontSize = 16.sp
+                    )
+                    Text(
+                        "編集モードに入れなくなり、タイルが動かなくなります",
+                        color = Color.Gray,
+                        fontSize = 12.sp
+                    )
+                }
+                Switch(checked = lockTiles, onCheckedChange = onLockChange)
+            }
+            Spacer(Modifier.height(20.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "傾き3Dエフェクト",
+                        color = Color.White,
+                        fontSize = 16.sp
+                    )
+                    Text(
+                        "端末の傾きでタイルが傾いて厚みが見えます",
+                        color = Color.Gray,
+                        fontSize = 12.sp
+                    )
+                }
+                Switch(checked = tiltEnabled, onCheckedChange = onTiltChange)
+            }
+            Spacer(Modifier.height(20.dp))
+            TextButton(onClick = onShowBackground) {
+                Text(
+                    "背景を選ぶ（色・壁紙）",
+                    color = Color.White,
+                    fontSize = 16.sp
+                )
             }
         }
     }
@@ -568,7 +711,10 @@ fun StartScreen(
     onShowBackground: () -> Unit,
     onRelocate: (TileItem, Int, Int) -> Unit,
     onPersist: () -> Unit,
-    onDraggingChanged: (Boolean) -> Unit
+    onDraggingChanged: (Boolean) -> Unit,
+    locked: Boolean,
+    tiltEnabled: Boolean,
+    onShowSettings: () -> Unit
 ) {
     // Windows Phone "turnstile" exit animation: on tap, tiles flip away
     // in a left-to-right cascade, then the app launches.
@@ -602,12 +748,25 @@ fun StartScreen(
     // widgets swallow long-presses, so their menu cannot rely on it.
     var editMode by remember { mutableStateOf(false) }
 
+    // Locking (from settings) also drops edit mode immediately.
+    LaunchedEffect(locked) {
+        if (locked) editMode = false
+    }
+
     // Device tilt (accelerometer), calibrated to the first reading and
     // low-passed. Drives the tiles' 3D tilt and the fake thickness edge.
-    var tiltX by remember { mutableStateOf(0f) }
-    var tiltY by remember { mutableStateOf(0f) }
+    // Kept in float states that are read only inside graphicsLayer /
+    // offset lambdas (draw and layout phases), so sensor updates do
+    // NOT recompose the whole grid every tick.
+    val tiltXState = remember { mutableFloatStateOf(0f) }
+    val tiltYState = remember { mutableFloatStateOf(0f) }
     val sensorContext = LocalContext.current
-    DisposableEffect(Unit) {
+    DisposableEffect(tiltEnabled) {
+        if (!tiltEnabled) {
+            tiltXState.floatValue = 0f
+            tiltYState.floatValue = 0f
+            onDispose { }
+        } else {
         val sm = sensorContext.getSystemService(Context.SENSOR_SERVICE)
             as SensorManager
         val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -634,10 +793,10 @@ fun StartScreen(
                     .coerceIn(-13f, 13f)
                 val targetY = ((roll - (neutralRoll ?: roll)))
                     .coerceIn(-13f, 13f)
-                curX += (targetX - curX) * 0.12f
-                curY += (targetY - curY) * 0.12f
-                tiltX = curX
-                tiltY = curY
+                curX += (targetX - curX) * 0.2f
+                curY += (targetY - curY) * 0.2f
+                tiltXState.floatValue = curX
+                tiltYState.floatValue = curY
             }
 
             override fun onAccuracyChanged(s: Sensor?, a: Int) {}
@@ -646,10 +805,11 @@ fun StartScreen(
             sm.registerListener(
                 listener,
                 accel,
-                SensorManager.SENSOR_DELAY_UI
+                SensorManager.SENSOR_DELAY_GAME
             )
         }
         onDispose { sm.unregisterListener(listener) }
+        }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -876,10 +1036,14 @@ fun StartScreen(
                             Box(
                                 Modifier
                                     .fillMaxSize()
-                                    .offset(
-                                        x = (-tiltY * 0.8f).dp,
-                                        y = (tiltX * 0.8f).dp
-                                    )
+                                    .offset {
+                                        IntOffset(
+                                            (-tiltYState.floatValue * 0.8f)
+                                                .dp.roundToPx(),
+                                            (tiltXState.floatValue * 0.8f)
+                                                .dp.roundToPx()
+                                        )
+                                    }
                                     .background(
                                         baseColor.copy(
                                             red = baseColor.red * 0.45f,
@@ -895,9 +1059,11 @@ fun StartScreen(
                                     .clip(RoundedCornerShape(6.dp))
                                     .graphicsLayer {
                                         rotationX =
-                                            if (isDragged) 0f else tiltX
+                                            if (isDragged) 0f
+                                            else tiltXState.floatValue
                                         rotationY =
-                                            if (isDragged) 0f else tiltY
+                                            if (isDragged) 0f
+                                            else tiltYState.floatValue
                                         cameraDistance = 24f
                                     }
                             ) {
@@ -984,27 +1150,48 @@ fun StartScreen(
                             } else {
                                 val app = appsByPkg[tile.pkg]
                                 if (app != null) {
+                                    // Normal mode: NO drag at all (tiles
+                                    // cannot be moved by accident); a plain
+                                    // long-press opens the menu, so reaching
+                                    // the color/size actions never competes
+                                    // with a drag. Edit mode keeps the
+                                    // long-press drag.
+                                    val gestureMod = if (editMode) {
+                                        Modifier.pointerInput(
+                                            tile.key, editMode
+                                        ) {
+                                            detectDragGesturesAfterLongPress(
+                                                onDragStart = {
+                                                    beginDrag(tile.key)
+                                                },
+                                                onDrag = { change, amount ->
+                                                    change.consume()
+                                                    dragBy(amount)
+                                                },
+                                                onDragEnd = {
+                                                    endDrag(
+                                                        tile.key,
+                                                        allowMenu = true
+                                                    )
+                                                },
+                                                onDragCancel = { cancelDrag() }
+                                            )
+                                        }
+                                    } else {
+                                        Modifier.pointerInput(
+                                            tile.key, editMode
+                                        ) {
+                                            detectTapGestures(
+                                                onLongPress = {
+                                                    onTileLongClick(tile)
+                                                }
+                                            )
+                                        }
+                                    }
                                     Box(
                                         Modifier
                                             .fillMaxSize()
-                                            .pointerInput(tile.key) {
-                                                detectDragGesturesAfterLongPress(
-                                                    onDragStart = {
-                                                        beginDrag(tile.key)
-                                                    },
-                                                    onDrag = { change, amount ->
-                                                        change.consume()
-                                                        dragBy(amount)
-                                                    },
-                                                    onDragEnd = {
-                                                        endDrag(
-                                                            tile.key,
-                                                            allowMenu = true
-                                                        )
-                                                    },
-                                                    onDragCancel = { cancelDrag() }
-                                                )
-                                            }
+                                            .then(gestureMod)
                                     ) {
                                         TileView(
                                             tile = tile,
@@ -1048,8 +1235,10 @@ fun StartScreen(
             DockButton(
                 kind = 3,
                 editActive = editMode,
-                onClick = { editMode = !editMode }
+                dimmed = locked,
+                onClick = { if (!locked) editMode = !editMode }
             )
+            DockButton(kind = 4, editActive = false, onClick = onShowSettings)
         }
     }
 }

@@ -184,6 +184,24 @@ object AppStore {
             .edit().putInt("bg", value).apply()
     }
 
+    fun loadLock(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean("lock_tiles", false)
+
+    fun saveLock(context: Context, value: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean("lock_tiles", value).apply()
+    }
+
+    fun loadTilt(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean("tilt_on", true)
+
+    fun saveTilt(context: Context, value: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean("tilt_on", value).apply()
+    }
+
     private fun defaultTiles(apps: List<AppInfo>): List<TileItem> {
         val preferred = listOf(
             "com.google.android.dialer",
