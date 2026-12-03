@@ -1198,7 +1198,16 @@ fun StartScreen(
                                             app = app,
                                             index = index,
                                             flipProgress = flip.value,
-                                            onClick = { onTileTap(tile) },
+                                            onClick = {
+                                                // In edit mode a tap opens
+                                                // the menu (same as widget
+                                                // tiles); it must not launch.
+                                                if (editMode) {
+                                                    onTileLongClick(tile)
+                                                } else {
+                                                    onTileTap(tile)
+                                                }
+                                            },
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
