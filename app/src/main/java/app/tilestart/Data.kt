@@ -75,7 +75,7 @@ data class AppInfo(
 
 /** Windows Phone style accent colors (ARGB). */
 /** Home-screen background choices; index BG_WALLPAPER means "system wallpaper". */
-val BgColors = listOf(
+val BgColors: List<Int> = listOf(
     0xFF0B0B0B, // black
     0xFF232326, // dark gray
     0xFF0E1A2B, // navy
@@ -173,6 +173,15 @@ object AppStore {
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY_TILES, arr.toString()).apply()
+    }
+
+    fun loadBg(context: Context): Int =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getInt("bg", 0)
+
+    fun saveBg(context: Context, value: Int) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putInt("bg", value).apply()
     }
 
     private fun defaultTiles(apps: List<AppInfo>): List<TileItem> {

@@ -123,7 +123,7 @@ fun TileStartApp() {
     val scope = rememberCoroutineScope()
     var menuTile by remember { mutableStateOf<TileItem?>(null) }
     var colorTile by remember { mutableStateOf<TileItem?>(null) }
-    var bgChoice by remember { mutableStateOf(prefs.getInt("bg", 0)) }
+    var bgChoice by remember { mutableStateOf(TileStore.loadBg(context)) }
     var showBgDialog by remember { mutableStateOf(false) }
     var tilesDragging by remember { mutableStateOf(false) }
 
@@ -395,7 +395,7 @@ fun TileStartApp() {
             current = bgChoice,
             onPick = { idx ->
                 bgChoice = idx
-                prefs.edit().putInt("bg", idx).apply()
+                TileStore.saveBg(context, idx)
                 showBgDialog = false
             },
             onDismiss = { showBgDialog = false }
@@ -832,7 +832,7 @@ fun StartScreen(
                                             if (isDragged) 0f else tiltX
                                         rotationY =
                                             if (isDragged) 0f else tiltY
-                                        cameraDistance = 22f * density
+                                        cameraDistance = 24f
                                     }
                             ) {
                             if (tile.widgetId >= 0) {
