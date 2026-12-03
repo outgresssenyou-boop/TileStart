@@ -3,7 +3,13 @@ package app.tilestart
 import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.view.WindowManager
 import android.graphics.Bitmap
 import android.widget.Toast
 import android.graphics.Canvas
@@ -40,6 +46,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -67,6 +75,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -78,6 +87,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -86,6 +96,9 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Lets the system wallpaper show through when the background
+        // choice is "wallpaper" (the root draws nothing then).
+        window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
         setContent { TileStartApp() }
     }
 }
@@ -109,6 +122,9 @@ fun TileStartApp() {
     val pagerState = rememberPagerState(pageCount = { 2 })
     val scope = rememberCoroutineScope()
     var menuTile by remember { mutableStateOf<TileItem?>(null) }
+    var colorTile by remember { mutableStateOf<TileItem?>(null) }
+    var bgChoice by remember { mutableStateOf(AppStore.loadBg(context)) }
+    var showBgDialog by remember { mutableStateOf(false) }
     var tilesDragging by remember { mutableStateOf(false) }
 
     // ---- Widget hosting ----
@@ -131,7 +147,7 @@ fun TileStartApp() {
             tiles += TileItem(
                 pkg = pkg,
                 size = TileSize.WIDE,
-                colorIndex = tiles.size % TilePalette.size,
+                colorIndex = 0,
                 widgetId = id,
                 col = fc,
                 row = fr
@@ -269,7 +285,10 @@ fun TileStartApp() {
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .then(
+                if (bgChoice == BG_WALLPAPER) Modifier
+                else Modifier.background(Color(BgColors[bgChoice]))
+            )
     ) {
         HorizontalPager(
             state = pagerState,
@@ -285,6 +304,7 @@ fun TileStartApp() {
                     onTileLongClick = { menuTile = it },
                     onShowApps = { scope.launch { pagerState.animateScrollToPage(1) } },
                     onAddWidget = { startAddWidget() },
+                    onShowBackground = { showBgDialog = true },
                     onRelocate = { tile, c, r ->
                         val i = tiles.indexOfFirst { it.key == tile.key }
                         if (i >= 0) tiles[i] = tiles[i].copy(col = c, row = r)
@@ -295,6 +315,7 @@ fun TileStartApp() {
             } else {
                 AppListScreen(
                     apps = apps,
+                    wallpaperMode = bgChoice == BG_WALLPAPER,
                     pinned = tiles.map { it.pkg }.toSet(),
                     onAppClick = { launch(it.pkg) },
                     onPin = { app ->
@@ -302,7 +323,7 @@ fun TileStartApp() {
                         tiles += TileItem(
                             pkg = app.pkg,
                             size = TileSize.MEDIUM,
-                            colorIndex = tiles.size % TilePalette.size,
+                            colorIndex = 0,
                             col = fc,
                             row = fr
                         )
@@ -340,10 +361,7 @@ fun TileStartApp() {
                 menuTile = null
             },
             onRecolor = {
-                if (index >= 0) {
-                    tiles[index] = tile.copy(colorIndex = (tile.colorIndex + 1) % TilePalette.size)
-                    persist()
-                }
+                colorTile = tile
                 menuTile = null
             },
             onUnpin = {
@@ -356,6 +374,119 @@ fun TileStartApp() {
             }
         )
     }
+
+    colorTile?.let { tile ->
+        ColorPickerDialog(
+            current = tile.colorIndex,
+            onPick = { idx ->
+                val i = tiles.indexOfFirst { it.key == tile.key }
+                if (i >= 0) {
+                    tiles[i] = tiles[i].copy(colorIndex = idx)
+                    persist()
+                }
+                colorTile = null
+            },
+            onDismiss = { colorTile = null }
+        )
+    }
+
+    if (showBgDialog) {
+        BackgroundDialog(
+            current = bgChoice,
+            onPick = { idx ->
+                bgChoice = idx
+                AppStore.saveBg(context, idx)
+                showBgDialog = false
+            },
+            onDismiss = { showBgDialog = false }
+        )
+    }
+}
+
+@Composable
+fun ColorPickerDialog(
+    current: Int,
+    onPick: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("タイルの色") },
+        text = {
+            Column {
+                TilePalette.chunked(4).forEach { rowColors ->
+                    Row {
+                        for (argb in rowColors) {
+                            val idx = TilePalette.indexOf(argb)
+                            Box(
+                                Modifier
+                                    .size(52.dp)
+                                    .padding(5.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(argb))
+                                    .border(
+                                        if (idx == current) 3.dp else 1.dp,
+                                        if (idx == current) Color.Black
+                                        else Color.Gray,
+                                        CircleShape
+                                    )
+                                    .clickable { onPick(idx) }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("閉じる") }
+        }
+    )
+}
+
+@Composable
+fun BackgroundDialog(
+    current: Int,
+    onPick: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("背景") },
+        text = {
+            Column {
+                Row {
+                    for (argb in BgColors) {
+                        val idx = BgColors.indexOf(argb)
+                        Box(
+                            Modifier
+                                .size(52.dp)
+                                .padding(5.dp)
+                                .clip(CircleShape)
+                                .background(Color(argb))
+                                .border(
+                                    if (idx == current) 3.dp else 1.dp,
+                                    if (idx == current) Color.White
+                                    else Color.Gray,
+                                    CircleShape
+                                )
+                                .clickable { onPick(idx) }
+                        )
+                    }
+                }
+                TextButton(onClick = { onPick(BG_WALLPAPER) }) {
+                    Text(
+                        if (current == BG_WALLPAPER) "● 壁紙（システムの壁紙）"
+                        else "○ 壁紙（システムの壁紙）"
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("閉じる") }
+        }
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -368,6 +499,7 @@ fun StartScreen(
     onTileLongClick: (TileItem) -> Unit,
     onShowApps: () -> Unit,
     onAddWidget: () -> Unit,
+    onShowBackground: () -> Unit,
     onRelocate: (TileItem, Int, Int) -> Unit,
     onPersist: () -> Unit,
     onDraggingChanged: (Boolean) -> Unit
@@ -404,42 +536,71 @@ fun StartScreen(
     // widgets swallow long-presses, so their menu cannot rely on it.
     var editMode by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 8.dp, top = 20.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                "スタート",
-                color = Color.White,
-                fontSize = 28.sp,
-                fontWeight = FontWeight.Light,
-                modifier = Modifier.weight(1f)
-            )
-            TextButton(onClick = { editMode = !editMode }) {
-                Text(if (editMode) "完了" else "編集", color = Color.White)
+    // Device tilt (accelerometer), calibrated to the first reading and
+    // low-passed. Drives the tiles' 3D tilt and the fake thickness edge.
+    var tiltX by remember { mutableStateOf(0f) }
+    var tiltY by remember { mutableStateOf(0f) }
+    val sensorContext = LocalContext.current
+    DisposableEffect(Unit) {
+        val sm = sensorContext.getSystemService(Context.SENSOR_SERVICE)
+            as SensorManager
+        val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        var neutralPitch: Float? = null
+        var neutralRoll: Float? = null
+        var curX = 0f
+        var curY = 0f
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(e: SensorEvent) {
+                val gx = e.values[0]
+                val gy = e.values[1]
+                val gz = e.values[2]
+                val pitch = Math.toDegrees(
+                    atan2(gy.toDouble(), gz.toDouble())
+                ).toFloat()
+                val roll = Math.toDegrees(
+                    atan2(gx.toDouble(), gz.toDouble())
+                ).toFloat()
+                if (neutralPitch == null) {
+                    neutralPitch = pitch
+                    neutralRoll = roll
+                }
+                val targetX = ((pitch - (neutralPitch ?: pitch)))
+                    .coerceIn(-13f, 13f)
+                val targetY = ((roll - (neutralRoll ?: roll)))
+                    .coerceIn(-13f, 13f)
+                curX += (targetX - curX) * 0.12f
+                curY += (targetY - curY) * 0.12f
+                tiltX = curX
+                tiltY = curY
             }
-            TextButton(onClick = onAddWidget) {
-                Text("＋ウィジェット", color = Color.White)
-            }
-            TextButton(onClick = onShowApps) {
-                Text("アプリ一覧 →", color = Color.White)
-            }
+
+            override fun onAccuracyChanged(s: Sensor?, a: Int) {}
         }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+        if (accel != null) {
+            sm.registerListener(
+                listener,
+                accel,
+                SensorManager.SENSOR_DELAY_UI
+            )
+        }
+        onDispose { sm.unregisterListener(listener) }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
             val density = LocalDensity.current
             val padDp = 10.dp
+            val padTopDp = 18.dp
             val gapDp = 6.dp
             val cellDp = (maxWidth - padDp * 2 - gapDp * 5) / 6
             val cellPx = with(density) { cellDp.toPx() }
             val gapPx = with(density) { gapDp.toPx() }
             val padPx = with(density) { padDp.toPx() }
+            val padTopPx = with(density) { padTopDp.toPx() }
             val unitPx = cellPx + gapPx
 
             fun cellOffset(col: Int, row: Int): Offset =
-                Offset(padPx + col * unitPx, padPx + row * unitPx)
+                Offset(padPx + col * unitPx, padTopPx + row * unitPx)
 
             fun tileWidth(size: TileSize) =
                 cellDp * size.colSpan + gapDp * (size.colSpan - 1)
@@ -450,7 +611,7 @@ fun StartScreen(
             fun snappedCell(tile: TileItem): Pair<Int, Int> {
                 val c = ((dragVisual.x - padPx) / unitPx).roundToInt()
                     .coerceIn(0, 6 - tile.size.colSpan)
-                val r = ((dragVisual.y - padPx) / unitPx).roundToInt()
+                val r = ((dragVisual.y - padTopPx) / unitPx).roundToInt()
                     .coerceAtLeast(0)
                 return c to r
             }
@@ -581,8 +742,8 @@ fun StartScreen(
             val rowsNeeded = tiles.maxOfOrNull { it.row + it.size.rowSpan } ?: 0
             val contentHeight = maxOf(
                 maxHeight,
-                padDp * 2 + cellDp * rowsNeeded +
-                    gapDp * max(0, rowsNeeded - 1) + 60.dp
+                padTopDp + cellDp * rowsNeeded +
+                    gapDp * max(0, rowsNeeded - 1) + 110.dp
             )
             val scrollState = rememberScrollState()
             Box(
@@ -603,14 +764,21 @@ fun StartScreen(
                             Modifier
                                 .offset(
                                     x = padDp + (cellDp + gapDp) * pc,
-                                    y = padDp + (cellDp + gapDp) * pr
+                                    y = padTopDp + (cellDp + gapDp) * pr
                                 )
                                 .size(
                                     tileWidth(dragged.size),
                                     tileHeight(dragged.size)
                                 )
-                                .background(Color.White.copy(alpha = 0.16f))
-                                .border(1.dp, Color.White.copy(alpha = 0.55f))
+                                .background(
+                                    Color.White.copy(alpha = 0.16f),
+                                    RoundedCornerShape(6.dp)
+                                )
+                                .border(
+                                    1.dp,
+                                    Color.White.copy(alpha = 0.55f),
+                                    RoundedCornerShape(6.dp)
+                                )
                         )
                     }
                     tiles.forEachIndexed { index, tile ->
@@ -628,6 +796,45 @@ fun StartScreen(
                                 .size(tileWidth(tile.size), tileHeight(tile.size))
                                 .zIndex(if (isDragged) 2f else 0f)
                         ) {
+                            // Fake thickness: a darkened silhouette of the
+                            // tile peeking out on the side the tilt exposes.
+                            val baseColor = if (tile.widgetId >= 0) {
+                                Color(0xFF3A3A3A)
+                            } else {
+                                Color(
+                                    TilePalette[
+                                        tile.colorIndex % TilePalette.size
+                                    ]
+                                )
+                            }
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .offset(
+                                        x = (-tiltY * 0.8f).dp,
+                                        y = (tiltX * 0.8f).dp
+                                    )
+                                    .background(
+                                        baseColor.copy(
+                                            red = baseColor.red * 0.45f,
+                                            green = baseColor.green * 0.45f,
+                                            blue = baseColor.blue * 0.45f
+                                        ),
+                                        RoundedCornerShape(6.dp)
+                                    )
+                            )
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .graphicsLayer {
+                                        rotationX =
+                                            if (isDragged) 0f else tiltX
+                                        rotationY =
+                                            if (isDragged) 0f else tiltY
+                                        cameraDistance = 24f
+                                    }
+                            ) {
                             if (tile.widgetId >= 0) {
                                 Box(Modifier.fillMaxSize()) {
                                     if (widgets.info(tile.widgetId) != null) {
@@ -665,7 +872,11 @@ fun StartScreen(
                                                 .background(
                                                     Color.White.copy(alpha = 0.22f)
                                                 )
-                                                .border(2.dp, Color.White)
+                                                .border(
+                                                    2.dp,
+                                                    Color.White,
+                                                    RoundedCornerShape(6.dp)
+                                                )
                                                 .pointerInput(tile.key) {
                                                     detectTapGestures(
                                                         onTap = {
@@ -740,9 +951,46 @@ fun StartScreen(
                                     }
                                 }
                             }
+                            }
                         }
                     }
                 }
+            }
+        }
+        // Bottom dock: replaces the old text header.
+        Row(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .fillMaxWidth()
+                .background(
+                    Color(0xFF161616).copy(alpha = 0.94f),
+                    RoundedCornerShape(28.dp)
+                )
+                .border(
+                    1.dp,
+                    Color.White.copy(alpha = 0.14f),
+                    RoundedCornerShape(28.dp)
+                )
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onShowApps) {
+                Text("アプリ一覧", color = Color.White, fontSize = 14.sp)
+            }
+            TextButton(onClick = onAddWidget) {
+                Text("＋ウィジェット", color = Color.White, fontSize = 14.sp)
+            }
+            TextButton(onClick = onShowBackground) {
+                Text("背景", color = Color.White, fontSize = 14.sp)
+            }
+            TextButton(onClick = { editMode = !editMode }) {
+                Text(
+                    if (editMode) "完了" else "編集",
+                    color = Color.White,
+                    fontSize = 14.sp
+                )
             }
         }
     }
@@ -808,11 +1056,19 @@ fun TileView(
 @Composable
 fun AppListScreen(
     apps: List<AppInfo>,
+    wallpaperMode: Boolean,
     pinned: Set<String>,
     onAppClick: (AppInfo) -> Unit,
     onPin: (AppInfo) -> Unit
 ) {
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(
+        Modifier
+            .fillMaxSize()
+            .background(
+                if (wallpaperMode) Color(0xFF111111).copy(alpha = 0.88f)
+                else Color.Transparent
+            )
+    ) {
         item {
             Text(
                 "すべてのアプリ",
