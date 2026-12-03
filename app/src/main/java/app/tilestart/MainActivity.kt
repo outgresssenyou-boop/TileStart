@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -380,6 +381,7 @@ fun StartScreen(
     val gridState = rememberLazyGridState()
     var draggingPkg by remember { mutableStateOf<String?>(null) }
     var dragVisual by remember { mutableStateOf(Offset.Zero) }
+    var lastDragLayoutOffset by remember { mutableStateOf(Offset.Zero) }
     var dragDistance by remember { mutableStateOf(0f) }
     var dragStartIndex by remember { mutableStateOf(-1) }
     var dragStartTime by remember { mutableStateOf(0L) }
@@ -488,8 +490,15 @@ fun StartScreen(
                     val app = appsByPkg[tile.pkg]
                     if (app != null) {
                         val isDragging = draggingPkg == tile.pkg
+                        // During a reflow the dragged item's layout info can
+                        // be missing for a frame; fall back to the last known
+                        // offset instead of zero, which made the tile blink.
+                        val curOffset = layoutOffsetOf(index)
+                        if (isDragging && curOffset != null) {
+                            SideEffect { lastDragLayoutOffset = curOffset }
+                        }
                         val translation = if (isDragging) {
-                            dragVisual - (layoutOffsetOf(index) ?: Offset.Zero)
+                            dragVisual - (curOffset ?: lastDragLayoutOffset)
                         } else {
                             Offset.Zero
                         }
