@@ -22,7 +22,9 @@ enum class TileSize(val colSpan: Int, val rowSpan: Int) {
 data class TileItem(
     val pkg: String,
     val size: TileSize = TileSize.MEDIUM,
-    val colorIndex: Int = 0
+    val colorIndex: Int = 0,
+    /** >= 0 when this tile hosts a widget; [pkg] then holds the provider package. */
+    val widgetId: Int = -1
 )
 
 data class AppInfo(
@@ -80,12 +82,14 @@ object AppStore {
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
                 val pkg = o.getString("p")
-                if (pkg in installed) {
+                val wid = o.optInt("w", -1)
+                if (pkg in installed || wid >= 0) {
                     result += TileItem(
                         pkg = pkg,
                         size = runCatching { TileSize.valueOf(o.getString("s")) }
                             .getOrDefault(TileSize.MEDIUM),
-                        colorIndex = o.optInt("c", 0)
+                        colorIndex = o.optInt("c", 0),
+                        widgetId = wid
                     )
                 }
             }
@@ -97,7 +101,10 @@ object AppStore {
     fun saveTiles(context: Context, tiles: List<TileItem>) {
         val arr = JSONArray()
         tiles.forEach { t ->
-            arr.put(JSONObject().put("p", t.pkg).put("s", t.size.name).put("c", t.colorIndex))
+            arr.put(
+                JSONObject().put("p", t.pkg).put("s", t.size.name)
+                    .put("c", t.colorIndex).put("w", t.widgetId)
+            )
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY_TILES, arr.toString()).apply()

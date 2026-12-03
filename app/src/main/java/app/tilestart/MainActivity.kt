@@ -1,12 +1,17 @@
 package app.tilestart
 
+import android.app.Activity
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -37,6 +42,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -84,7 +90,99 @@ fun TileStartApp() {
     val scope = rememberCoroutineScope()
     var menuTile by remember { mutableStateOf<TileItem?>(null) }
 
+    // ---- Widget hosting ----
+    val widgets = remember { WidgetHostManager(context) }
+    DisposableEffect(Unit) {
+        widgets.start()
+        onDispose { widgets.stop() }
+    }
+    var pendingWidgetId by remember { mutableStateOf(-1) }
+
     fun persist() = AppStore.saveTiles(context, tiles)
+
+    fun finishAddWidget(id: Int) {
+        val info = widgets.info(id)
+        if (info != null) {
+            tiles += TileItem(
+                pkg = info.provider.packageName,
+                size = TileSize.WIDE,
+                colorIndex = tiles.size % TilePalette.size,
+                widgetId = id
+            )
+            persist()
+        } else {
+            widgets.delete(id)
+        }
+        pendingWidgetId = -1
+    }
+
+    fun cancelAddWidget(id: Int) {
+        if (id >= 0) widgets.delete(id)
+        pendingWidgetId = -1
+    }
+
+    val configLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val id = pendingWidgetId
+        if (id >= 0) {
+            if (result.resultCode == Activity.RESULT_OK) finishAddWidget(id)
+            else cancelAddWidget(id)
+        }
+    }
+
+    fun proceedToConfigOrFinish(id: Int) {
+        val configure: ComponentName? = widgets.info(id)?.configure
+        if (configure != null) {
+            configLauncher.launch(
+                Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+            )
+        } else {
+            finishAddWidget(id)
+        }
+    }
+
+    val bindLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val id = pendingWidgetId
+        if (id >= 0) {
+            if (result.resultCode == Activity.RESULT_OK) proceedToConfigOrFinish(id)
+            else cancelAddWidget(id)
+        }
+    }
+
+    val pickLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val id = result.data
+            ?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1) ?: -1
+        if (result.resultCode != Activity.RESULT_OK || id < 0) {
+            cancelAddWidget(if (id >= 0) id else pendingWidgetId)
+            return@rememberLauncherForActivityResult
+        }
+        pendingWidgetId = id
+        val provider = widgets.info(id)?.provider
+        when {
+            provider == null -> cancelAddWidget(id)
+            widgets.bind(id, provider) -> proceedToConfigOrFinish(id)
+            else -> bindLauncher.launch(
+                Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider)
+            )
+        }
+    }
+
+    fun startAddWidget() {
+        val id = widgets.allocate()
+        pendingWidgetId = id
+        pickLauncher.launch(
+            Intent(AppWidgetManager.ACTION_APPWIDGET_PICK)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+        )
+    }
 
     fun launch(pkg: String) {
         val intent = context.packageManager.getLaunchIntentForPackage(pkg)
@@ -104,9 +202,11 @@ fun TileStartApp() {
                 StartScreen(
                     tiles = tiles,
                     appsByPkg = appsByPkg,
+                    widgets = widgets,
                     onTileClick = { launch(it.pkg) },
                     onTileLongClick = { menuTile = it },
-                    onShowApps = { scope.launch { pagerState.animateScrollToPage(1) } }
+                    onShowApps = { scope.launch { pagerState.animateScrollToPage(1) } },
+                    onAddWidget = { startAddWidget() }
                 )
             } else {
                 AppListScreen(
@@ -131,6 +231,7 @@ fun TileStartApp() {
         val index = tiles.indexOf(tile)
         TileMenuDialog(
             tile = tile,
+            isWidget = tile.widgetId >= 0,
             isFirst = index <= 0,
             isLast = index < 0 || index >= tiles.size - 1,
             onDismiss = { menuTile = null },
@@ -159,6 +260,7 @@ fun TileStartApp() {
             },
             onUnpin = {
                 if (index >= 0) {
+                    if (tile.widgetId >= 0) widgets.delete(tile.widgetId)
                     tiles.removeAt(index)
                     persist()
                 }
@@ -173,9 +275,11 @@ fun TileStartApp() {
 fun StartScreen(
     tiles: List<TileItem>,
     appsByPkg: Map<String, AppInfo>,
+    widgets: WidgetHostManager,
     onTileClick: (TileItem) -> Unit,
     onTileLongClick: (TileItem) -> Unit,
-    onShowApps: () -> Unit
+    onShowApps: () -> Unit,
+    onAddWidget: () -> Unit
 ) {
     // Windows Phone "turnstile" exit animation: on tap, tiles flip away
     // in a left-to-right cascade, then the app launches.
@@ -212,6 +316,9 @@ fun StartScreen(
                 fontWeight = FontWeight.Light,
                 modifier = Modifier.weight(1f)
             )
+            TextButton(onClick = onAddWidget) {
+                Text("＋ウィジェット", color = Color.White)
+            }
             TextButton(onClick = onShowApps) {
                 Text("アプリ一覧 →", color = Color.White)
             }
@@ -227,16 +334,50 @@ fun StartScreen(
                 tiles,
                 span = { _, tile -> GridItemSpan(tile.size.colSpan) }
             ) { index, tile ->
-                val app = appsByPkg[tile.pkg]
-                if (app != null) {
-                    TileView(
-                        tile = tile,
-                        app = app,
-                        index = index,
-                        flipProgress = flip.value,
-                        onClick = { onTileTap(tile) },
-                        onLongClick = { onTileLongClick(tile) }
-                    )
+                if (tile.widgetId >= 0) {
+                    Box(
+                        Modifier.aspectRatio(
+                            tile.size.colSpan.toFloat() / tile.size.rowSpan.toFloat()
+                        )
+                    ) {
+                        if (widgets.info(tile.widgetId) != null) {
+                            WidgetTileView(
+                                widgets = widgets,
+                                tile = tile,
+                                onLongClick = { onTileLongClick(tile) },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .background(Color.DarkGray)
+                                    .combinedClickable(
+                                        onClick = {},
+                                        onLongClick = { onTileLongClick(tile) }
+                                    )
+                            ) {
+                                Text(
+                                    "ウィジェット（読み込めません）",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.align(Alignment.Center)
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    val app = appsByPkg[tile.pkg]
+                    if (app != null) {
+                        TileView(
+                            tile = tile,
+                            app = app,
+                            index = index,
+                            flipProgress = flip.value,
+                            onClick = { onTileTap(tile) },
+                            onLongClick = { onTileLongClick(tile) }
+                        )
+                    }
                 }
             }
         }
@@ -359,6 +500,7 @@ fun AppListScreen(
 @Composable
 fun TileMenuDialog(
     tile: TileItem,
+    isWidget: Boolean,
     isFirst: Boolean,
     isLast: Boolean,
     onDismiss: () -> Unit,
@@ -377,15 +519,19 @@ fun TileMenuDialog(
         title = { Text("タイル設定（現在：$sizeLabel）") },
         text = {
             Column {
-                TextButton(onClick = onResize) { Text("サイズを変更する") }
-                TextButton(onClick = onRecolor) { Text("色を変更する") }
+                if (!isWidget) {
+                    TextButton(onClick = onResize) { Text("サイズを変更する") }
+                    TextButton(onClick = onRecolor) { Text("色を変更する") }
+                }
                 if (!isFirst) {
                     TextButton(onClick = { onMove(-1) }) { Text("前へ移動") }
                 }
                 if (!isLast) {
                     TextButton(onClick = { onMove(1) }) { Text("次へ移動") }
                 }
-                TextButton(onClick = onUnpin) { Text("ピン留めを外す") }
+                TextButton(onClick = onUnpin) {
+                    Text(if (isWidget) "ウィジェットを削除する" else "ピン留めを外す")
+                }
             }
         },
         confirmButton = {},
