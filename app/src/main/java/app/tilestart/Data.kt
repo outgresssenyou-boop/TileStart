@@ -74,6 +74,16 @@ data class AppInfo(
 )
 
 /** Windows Phone style accent colors (ARGB). */
+/** Home-screen background choices; index BG_WALLPAPER means "system wallpaper". */
+val BgColors = listOf(
+    0xFF0B0B0B, // black
+    0xFF232326, // dark gray
+    0xFF0E1A2B, // navy
+    0xFF2B0E18, // wine
+    0xFF0E241A  // dark green
+)
+const val BG_WALLPAPER = 5
+
 val TilePalette: List<Int> = listOf(
     0xFF0050EF.toInt(), // cobalt
     0xFF1BA1E2.toInt(), // cyan
