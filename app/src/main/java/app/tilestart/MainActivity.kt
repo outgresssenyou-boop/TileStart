@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
+import android.widget.Toast
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.os.Bundle
@@ -112,13 +113,21 @@ fun TileStartApp() {
             persist()
         } else {
             widgets.delete(id)
+            Toast.makeText(
+                context,
+                "ウィジェットを配置できませんでした",
+                Toast.LENGTH_LONG
+            ).show()
         }
         pendingWidgetId = -1
     }
 
-    fun cancelAddWidget(id: Int) {
+    fun cancelAddWidget(id: Int, reason: String? = null) {
         if (id >= 0) widgets.delete(id)
         pendingWidgetId = -1
+        if (reason != null) {
+            Toast.makeText(context, reason, Toast.LENGTH_LONG).show()
+        }
     }
 
     val configLauncher = rememberLauncherForActivityResult(
@@ -149,7 +158,10 @@ fun TileStartApp() {
         val id = pendingWidgetId
         if (id >= 0) {
             if (result.resultCode == Activity.RESULT_OK) proceedToConfigOrFinish(id)
-            else cancelAddWidget(id)
+            else cancelAddWidget(
+                id,
+                "ウィジェットの追加が許可されませんでした。TileStartをデフォルトのホームアプリに設定してから試してください"
+            )
         }
     }
 
@@ -165,7 +177,7 @@ fun TileStartApp() {
         pendingWidgetId = id
         val provider = widgets.info(id)?.provider
         when {
-            provider == null -> cancelAddWidget(id)
+            provider == null -> cancelAddWidget(id, "ウィジェット情報を取得できませんでした")
             widgets.bind(id, provider) -> proceedToConfigOrFinish(id)
             else -> bindLauncher.launch(
                 Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
