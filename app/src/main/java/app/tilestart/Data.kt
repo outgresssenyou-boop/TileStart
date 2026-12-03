@@ -24,8 +24,37 @@ data class TileItem(
     val size: TileSize = TileSize.MEDIUM,
     val colorIndex: Int = 0,
     /** >= 0 when this tile hosts a widget; [pkg] then holds the provider package. */
-    val widgetId: Int = -1
+    val widgetId: Int = -1,
+    /** Free-placement cell coordinates on the 6-column grid. */
+    val col: Int = 0,
+    val row: Int = 0
 )
+
+/** Stable identity of a tile across copies (relocation replaces instances). */
+val TileItem.key: String get() = pkg + "#" + widgetId
+
+/** True when the rect (col,row,size) intersects this tile's cells. */
+fun TileItem.overlaps(col: Int, row: Int, size: TileSize): Boolean =
+    col < this.col + this.size.colSpan && this.col < col + size.colSpan &&
+        row < this.row + this.size.rowSpan && this.row < row + size.rowSpan
+
+fun List<TileItem>.isAreaFree(
+    col: Int,
+    row: Int,
+    size: TileSize,
+    excludeKeys: Set<String>
+): Boolean = none { it.key !in excludeKeys && it.overlaps(col, row, size) }
+
+/** First free position for [size], scanning rows top-down, columns left-right. */
+fun List<TileItem>.firstFit(size: TileSize): Pair<Int, Int> {
+    var row = 0
+    while (true) {
+        for (col in 0..(6 - size.colSpan)) {
+            if (isAreaFree(col, row, size, emptySet())) return col to row
+        }
+        row++
+    }
+}
 
 data class AppInfo(
     val pkg: String,
@@ -76,7 +105,8 @@ object AppStore {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val json = prefs.getString(KEY_TILES, null)
         if (json != null) {
-            val result = mutableListOf<TileItem>()
+            val parsed = mutableListOf<TileItem>()
+            var hasCoords = true
             val installed = apps.map { it.pkg }.toSet()
             val arr = JSONArray(json)
             for (i in 0 until arr.length()) {
@@ -84,16 +114,29 @@ object AppStore {
                 val pkg = o.getString("p")
                 val wid = o.optInt("w", -1)
                 if (pkg in installed || wid >= 0) {
-                    result += TileItem(
+                    if (!o.has("x") || !o.has("y")) hasCoords = false
+                    parsed += TileItem(
                         pkg = pkg,
                         size = runCatching { TileSize.valueOf(o.getString("s")) }
                             .getOrDefault(TileSize.MEDIUM),
                         colorIndex = o.optInt("c", 0),
-                        widgetId = wid
+                        widgetId = wid,
+                        col = o.optInt("x", 0),
+                        row = o.optInt("y", 0)
                     )
                 }
             }
-            if (result.isNotEmpty()) return result
+            if (parsed.isNotEmpty()) {
+                if (hasCoords) return parsed
+                // Layouts saved before free placement carry no coordinates:
+                // pack them in saved order, which reproduces the old look.
+                val placed = mutableListOf<TileItem>()
+                for (t in parsed) {
+                    val (c, r) = placed.firstFit(t.size)
+                    placed += t.copy(col = c, row = r)
+                }
+                return placed
+            }
         }
         return defaultTiles(apps).toMutableList()
     }
@@ -104,6 +147,7 @@ object AppStore {
             arr.put(
                 JSONObject().put("p", t.pkg).put("s", t.size.name)
                     .put("c", t.colorIndex).put("w", t.widgetId)
+                    .put("x", t.col).put("y", t.row)
             )
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -135,12 +179,18 @@ object AppStore {
             TileSize.SMALL, TileSize.SMALL, TileSize.SMALL, TileSize.SMALL,
             TileSize.MEDIUM, TileSize.MEDIUM, TileSize.WIDE
         )
-        return picked.take(10).mapIndexed { i, app ->
-            TileItem(
+        val placed = mutableListOf<TileItem>()
+        picked.take(10).forEachIndexed { i, app ->
+            val size = sizes.getOrElse(i) { TileSize.MEDIUM }
+            val (c, r) = placed.firstFit(size)
+            placed += TileItem(
                 pkg = app.pkg,
-                size = sizes.getOrElse(i) { TileSize.MEDIUM },
-                colorIndex = i % TilePalette.size
+                size = size,
+                colorIndex = i % TilePalette.size,
+                col = c,
+                row = r
             )
         }
+        return placed
     }
 }
