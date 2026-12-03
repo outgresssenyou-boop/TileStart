@@ -24,6 +24,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -109,7 +110,6 @@ fun TileStartApp() {
     val scope = rememberCoroutineScope()
     var menuTile by remember { mutableStateOf<TileItem?>(null) }
     var tilesDragging by remember { mutableStateOf(false) }
-    var moveWidgetId by remember { mutableStateOf<Int?>(null) }
 
     // ---- Widget hosting ----
     val widgets = remember { WidgetHostManager(context) }
@@ -290,9 +290,7 @@ fun TileStartApp() {
                         if (i >= 0) tiles[i] = tiles[i].copy(col = c, row = r)
                     },
                     onPersist = { persist() },
-                    onDraggingChanged = { tilesDragging = it },
-                    moveWidgetId = moveWidgetId,
-                    onExitWidgetMove = { moveWidgetId = null }
+                    onDraggingChanged = { tilesDragging = it }
                 )
             } else {
                 AppListScreen(
@@ -348,10 +346,6 @@ fun TileStartApp() {
                 }
                 menuTile = null
             },
-            onMoveWidget = {
-                moveWidgetId = tile.widgetId
-                menuTile = null
-            },
             onUnpin = {
                 if (index >= 0) {
                     if (tile.widgetId >= 0) widgets.delete(tile.widgetId)
@@ -376,9 +370,7 @@ fun StartScreen(
     onAddWidget: () -> Unit,
     onRelocate: (TileItem, Int, Int) -> Unit,
     onPersist: () -> Unit,
-    onDraggingChanged: (Boolean) -> Unit,
-    moveWidgetId: Int?,
-    onExitWidgetMove: () -> Unit
+    onDraggingChanged: (Boolean) -> Unit
 ) {
     // Windows Phone "turnstile" exit animation: on tap, tiles flip away
     // in a left-to-right cascade, then the app launches.
@@ -408,6 +400,9 @@ fun StartScreen(
     var dragStartRow by remember { mutableStateOf(0) }
     var dragDistance by remember { mutableStateOf(0f) }
     var dragStartTime by remember { mutableStateOf(0L) }
+    // Edit mode covers widget tiles with our own touch surface: many
+    // widgets swallow long-presses, so their menu cannot rely on it.
+    var editMode by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -423,6 +418,9 @@ fun StartScreen(
                 fontWeight = FontWeight.Light,
                 modifier = Modifier.weight(1f)
             )
+            TextButton(onClick = { editMode = !editMode }) {
+                Text(if (editMode) "完了" else "編集", color = Color.White)
+            }
             TextButton(onClick = onAddWidget) {
                 Text("＋ウィジェット", color = Color.White)
             }
@@ -481,16 +479,76 @@ fun StartScreen(
                 onDraggingChanged(false)
             }
 
+            // Shove the tiles overlapped by the drop target in the drag
+            // direction, cascading into further tiles. Applies the pushed
+            // layout and returns true when it stays consistent (in bounds,
+            // no overlaps); otherwise changes nothing.
+            fun tryPush(
+                dragged: TileItem,
+                tc: Int,
+                tr: Int,
+                dc: Int,
+                dr: Int
+            ): Boolean {
+                val proposed = mutableMapOf<String, Pair<Int, Int>>()
+                proposed[dragged.key] = tc to tr
+                fun posOf(t: TileItem): Pair<Int, Int> =
+                    proposed[t.key] ?: (t.col to t.row)
+                var changed = true
+                while (changed) {
+                    changed = false
+                    for (t in tiles) {
+                        if (t.key in proposed) continue
+                        val hit = tiles.any { u ->
+                            u.key != t.key && u.key in proposed &&
+                                rectsOverlap(
+                                    t.col, t.row, t.size,
+                                    posOf(u).first, posOf(u).second, u.size
+                                )
+                        }
+                        if (hit) {
+                            proposed[t.key] = (t.col + dc) to (t.row + dr)
+                            changed = true
+                        }
+                    }
+                }
+                if (proposed.size <= 1) return false
+                for (t in tiles) {
+                    val (c, r) = posOf(t)
+                    if (c < 0 || r < 0 || c + t.size.colSpan > 6) return false
+                }
+                for (a in tiles) {
+                    val (ac, ar) = posOf(a)
+                    for (b in tiles) {
+                        if (b.key <= a.key) continue
+                        val (bc, br) = posOf(b)
+                        if (rectsOverlap(ac, ar, a.size, bc, br, b.size)) {
+                            return false
+                        }
+                    }
+                }
+                for ((k, pos) in proposed) {
+                    val t = tiles.firstOrNull { it.key == k } ?: continue
+                    if (t.col != pos.first || t.row != pos.second) {
+                        onRelocate(t, pos.first, pos.second)
+                    }
+                }
+                onPersist()
+                return true
+            }
+
             fun endDrag(key: String, allowMenu: Boolean) {
                 val tile = currentTile(key)
                 if (tile != null) {
                     val (tc, tr) = snappedCell(tile)
                     val sameCell = tc == dragStartCol && tr == dragStartRow
                     if (!sameCell) {
+                        val dc = tc - dragStartCol
+                        val dr = tr - dragStartRow
                         if (tiles.isAreaFree(tc, tr, tile.size, setOf(tile.key))) {
                             onRelocate(tile, tc, tr)
                             onPersist()
-                        } else {
+                        } else if (!tryPush(tile, tc, tr, dc, dr)) {
                             val overlapped = tiles.filter {
                                 it.key != tile.key && it.overlaps(tc, tr, tile.size)
                             }
@@ -600,7 +658,7 @@ fun StartScreen(
                                             )
                                         }
                                     }
-                                    if (moveWidgetId == tile.widgetId) {
+                                    if (editMode) {
                                         Box(
                                             Modifier
                                                 .fillMaxSize()
@@ -608,6 +666,13 @@ fun StartScreen(
                                                     Color.White.copy(alpha = 0.22f)
                                                 )
                                                 .border(2.dp, Color.White)
+                                                .pointerInput(tile.key) {
+                                                    detectTapGestures(
+                                                        onTap = {
+                                                            onTileLongClick(tile)
+                                                        }
+                                                    )
+                                                }
                                                 .pointerInput(tile.key) {
                                                     detectDragGestures(
                                                         onDragStart = {
@@ -622,19 +687,17 @@ fun StartScreen(
                                                                 tile.key,
                                                                 allowMenu = false
                                                             )
-                                                            onExitWidgetMove()
                                                         },
                                                         onDragCancel = {
                                                             cancelDrag()
-                                                            onExitWidgetMove()
                                                         }
                                                     )
                                                 }
                                         ) {
                                             Text(
-                                                "ドラッグで移動",
+                                                "ドラッグで移動／タップでメニュー",
                                                 color = Color.White,
-                                                fontSize = 12.sp,
+                                                fontSize = 11.sp,
                                                 modifier = Modifier
                                                     .align(Alignment.Center)
                                             )
@@ -803,7 +866,6 @@ fun TileMenuDialog(
     onDismiss: () -> Unit,
     onResize: () -> Unit,
     onRecolor: () -> Unit,
-    onMoveWidget: () -> Unit,
     onUnpin: () -> Unit
 ) {
     val sizeLabel = when (tile.size) {
@@ -819,9 +881,6 @@ fun TileMenuDialog(
                 if (!isWidget) {
                     TextButton(onClick = onResize) { Text("サイズを変更する") }
                     TextButton(onClick = onRecolor) { Text("色を変更する") }
-                }
-                if (isWidget) {
-                    TextButton(onClick = onMoveWidget) { Text("移動する") }
                 }
                 TextButton(onClick = onUnpin) {
                     Text(if (isWidget) "ウィジェットを削除する" else "ピン留めを外す")

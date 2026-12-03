@@ -33,10 +33,21 @@ data class TileItem(
 /** Stable identity of a tile across copies (relocation replaces instances). */
 val TileItem.key: String get() = pkg + "#" + widgetId
 
+/** Pure rectangle intersection test on the 6-column grid. */
+fun rectsOverlap(
+    c1: Int,
+    r1: Int,
+    s1: TileSize,
+    c2: Int,
+    r2: Int,
+    s2: TileSize
+): Boolean =
+    c1 < c2 + s2.colSpan && c2 < c1 + s1.colSpan &&
+        r1 < r2 + s2.rowSpan && r2 < r1 + s1.rowSpan
+
 /** True when the rect (col,row,size) intersects this tile's cells. */
 fun TileItem.overlaps(col: Int, row: Int, size: TileSize): Boolean =
-    col < this.col + this.size.colSpan && this.col < col + size.colSpan &&
-        row < this.row + this.size.rowSpan && this.row < row + size.rowSpan
+    rectsOverlap(this.col, this.row, this.size, col, row, size)
 
 fun List<TileItem>.isAreaFree(
     col: Int,
