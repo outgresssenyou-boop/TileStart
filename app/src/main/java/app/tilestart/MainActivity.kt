@@ -70,6 +70,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -1083,7 +1084,7 @@ fun StartScreen(
                                         rotationY =
                                             if (isDragged) 0f
                                             else tiltYState.floatValue
-                                        cameraDistance = 24f
+                                        cameraDistance = 10f * density
                                     }
                             ) {
                             if (tile.widgetId >= 0) {
@@ -1227,7 +1228,9 @@ fun StartScreen(
                                                     onTileTap(tile)
                                                 }
                                             },
-                                            modifier = Modifier.fillMaxSize()
+                                            modifier = Modifier.fillMaxSize(),
+                                            tiltXState = tiltXState,
+                                            tiltYState = tiltYState
                                         )
                                     }
                                 }
@@ -1277,7 +1280,9 @@ fun TileView(
     index: Int,
     flipProgress: Float,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    tiltXState: State<Float>? = null,
+    tiltYState: State<Float>? = null
 ) {
     val iconBitmap = remember(app.pkg) { app.icon.toBitmap().asImageBitmap() }
     val bg = Color(TilePalette[tile.colorIndex % TilePalette.size])
@@ -1294,34 +1299,55 @@ fun TileView(
             .background(bg)
             .clickable(onClick = onClick)
     ) {
-        if (tile.size == TileSize.SMALL) {
-            Image(
-                iconBitmap,
-                contentDescription = app.label,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(5.dp),
-                contentScale = ContentScale.Fit
-            )
-        } else {
-            Image(
-                iconBitmap,
-                contentDescription = app.label,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(if (tile.size == TileSize.WIDE) 44.dp else 54.dp),
-                contentScale = ContentScale.Fit
-            )
-            Text(
-                app.label,
-                color = Color.White,
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(6.dp)
-            )
+        // Parallax: the icon and label slide a few dp with the tilt, so
+        // the content visibly rides on the tilting panel instead of
+        // looking pasted on top of it. Read in the layout phase via the
+        // offset lambda, so sensor updates stay recomposition-free.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .offset {
+                    if (tiltXState == null || tiltYState == null) {
+                        IntOffset.Zero
+                    } else {
+                        IntOffset(
+                            (tiltYState.value * 0.45f).dp.roundToPx(),
+                            (-tiltXState.value * 0.45f).dp.roundToPx()
+                        )
+                    }
+                }
+        ) {
+            if (tile.size == TileSize.SMALL) {
+                Image(
+                    iconBitmap,
+                    contentDescription = app.label,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(5.dp),
+                    contentScale = ContentScale.Fit
+                )
+            } else {
+                Image(
+                    iconBitmap,
+                    contentDescription = app.label,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(
+                            if (tile.size == TileSize.WIDE) 44.dp else 54.dp
+                        ),
+                    contentScale = ContentScale.Fit
+                )
+                Text(
+                    app.label,
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp)
+                )
+            }
         }
     }
 }
