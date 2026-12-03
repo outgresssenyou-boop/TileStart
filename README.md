@@ -1,1 +1,25 @@
-IyBUaWxlU3RhcnQKCldpbmRvd3MgUGhvbmUg6aKo44Gu44K/44Kk44Or5Z6L44Ob44O844Og55S76Z2i77yI44Op44Oz44OB44Oj44O877yJ44KSIEFuZHJvaWQg44Gn5YaN54++44GZ44KL6Ieq5L2c44Ki44OX44Oq44CCCgojIyDmqZ/og73vvIh2MC4x77yJCi0g6buS6IOM5pmv77yL44Ki44Kv44K744Oz44OI44Kr44Op44O844Gu44K/44Kk44Or44Kw44Oq44OD44OJ77yINuODpuODi+ODg+ODiOW5he+8iQotIOOCv+OCpOODq+OCteOCpOOCujPnqK7vvJrlsI/vvIgxw5cx77yJ77yP5Lit77yIMsOXMu+8ie+8j+ODr+OCpOODie+8iDTDlzLvvIkKLSDjgr/jg4Pjg5fjgafjgqLjg5fjg6rotbfli5XjgIHplbfmirzjgZfjgafjg6Hjg4vjg6Xjg7zvvIjjgrXjgqTjgrrlpInmm7Tjg7voibLlpInmm7Tjg7vnp7vli5Xjg7vjg5Tjg7PnlZnjgoHop6PpmaTvvIkKLSDlt6bjgrnjg6/jgqTjg5fvvIjjgb7jgZ/jga/jgIzjgqLjg5fjg6rkuIDopqcg4oaS44CN77yJ44Gn5YWo44Ki44OX44Oq5LiA6Kan44CB6ZW35oq844GX44Gn44K544K/44O844OI44Gr44OU44Oz55WZ44KBCi0g44K/44Kk44Or6YWN572u44Gv6Ieq5YuV5L+d5a2YCgojIyDjg5Pjg6vjg4kKR2l0SHViIEFjdGlvbnPvvIhCdWlsZCBBUEvvvInjgYwgcHVzaCDjga7jgZ/jgbPjgavjg4fjg5Djg4PjgrAgQVBLIOOCkueUn+aIkOOBmeOCi+OAggrjg63jg7zjgqvjg6vjgafjga8gYGdyYWRsZSB3cmFwcGVyIC0tZ3JhZGxlLXZlcnNpb24gOS45LjNgIOOBp+ODqeODg+ODkeODvOOCkueUn+aIkOOBl+OBpuOBi+OCiSBgLi9ncmFkbGV3IGFzc2VtYmxlRGVidWdg44CCCgojIyDjgqTjg7Pjgrnjg4jjg7zjg6vlvowK6Kit5a6aIOKGkiDjgqLjg5fjg6og4oaSIOODh+ODleOCqeODq+ODiOOCouODl+ODqiDihpIg44Ob44O844Og44Ki44OX44OqIOOBpyBUaWxlU3RhcnQg44KS6YG444G244Go44Ob44O844Og55S76Z2i44Go44GX44Gm5L2/44GI44KL44CCCgojIyDmioDooZMKS290bGluICsgSmV0cGFjayBDb21wb3Nl44CBY29tcGlsZVNkay90YXJnZXRTZGsgMzfjgIFtaW5TZGsgMzDjgIIK
+# TileStart
+
+Windows Phone のようなタイル型ホーム画面を Android で再現する、自作ランチャーアプリです。
+
+## できること
+
+- 黒背景にカラフルなタイルを並べたスタート画面
+- タイルの大きさは3種類：小（1×1）／中（2×2）／ワイド（4×2）
+- タイルをタップするとアプリが起動（タイルがめくれるアニメーション付き）
+- タイルを長押ししてそのまま滑らせると、好きな位置に並べ替えできる
+- 長押しして動かさずに離すとメニューが開く（大きさ変更・色変更・並べ替え・ピン留め解除）
+- 「＋ウィジェット」ボタンから、時計や天気などのウィジェットをタイルとして置ける
+- 右へスワイプ（または「アプリ一覧 →」）で全アプリ一覧が開き、長押しでスタート画面にピン留めできる
+- タイルの配置は自動で保存される
+
+## 使い方
+
+1. GitHub Actions の「Build APK」から最新の APK をダウンロードしてインストール
+2. Android の 設定 → アプリ → デフォルトアプリ → ホームアプリ で TileStart を選ぶ
+
+## 技術メモ
+
+- Kotlin + Jetpack Compose
+- compileSdk / targetSdk 37、minSdk 30
+- ビルドは GitHub Actions で push のたびに自動実行（デバッグ APK がアーティファクトに付く）
