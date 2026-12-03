@@ -22,6 +22,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -72,8 +73,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
@@ -97,8 +102,15 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Lets the system wallpaper show through when the background
-        // choice is "wallpaper" (the root draws nothing then).
+        // choice is "wallpaper" (the root draws nothing then). The
+        // window background itself must be transparent too, or the
+        // wallpaper stays hidden behind it.
         window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+        window.setBackgroundDrawable(
+            android.graphics.drawable.ColorDrawable(
+                android.graphics.Color.TRANSPARENT
+            )
+        )
         setContent { TileStartApp() }
     }
 }
@@ -122,7 +134,6 @@ fun TileStartApp() {
     val pagerState = rememberPagerState(pageCount = { 2 })
     val scope = rememberCoroutineScope()
     var menuTile by remember { mutableStateOf<TileItem?>(null) }
-    var colorTile by remember { mutableStateOf<TileItem?>(null) }
     var bgChoice by remember { mutableStateOf(AppStore.loadBg(context)) }
     var showBgDialog by remember { mutableStateOf(false) }
     var tilesDragging by remember { mutableStateOf(false) }
@@ -360,8 +371,11 @@ fun TileStartApp() {
                 }
                 menuTile = null
             },
-            onRecolor = {
-                colorTile = tile
+            onRecolor = { idx ->
+                if (index >= 0) {
+                    tiles[index] = tile.copy(colorIndex = idx)
+                    persist()
+                }
                 menuTile = null
             },
             onUnpin = {
@@ -372,21 +386,6 @@ fun TileStartApp() {
                 }
                 menuTile = null
             }
-        )
-    }
-
-    colorTile?.let { tile ->
-        ColorPickerDialog(
-            current = tile.colorIndex,
-            onPick = { idx ->
-                val i = tiles.indexOfFirst { it.key == tile.key }
-                if (i >= 0) {
-                    tiles[i] = tiles[i].copy(colorIndex = idx)
-                    persist()
-                }
-                colorTile = null
-            },
-            onDismiss = { colorTile = null }
         )
     }
 
@@ -403,45 +402,112 @@ fun TileStartApp() {
     }
 }
 
+/** Dock icon button: simple white line icons drawn on a Canvas. */
 @Composable
-fun ColorPickerDialog(
-    current: Int,
-    onPick: (Int) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("タイルの色") },
-        text = {
-            Column {
-                TilePalette.chunked(4).forEach { rowColors ->
-                    Row {
-                        for (argb in rowColors) {
-                            val idx = TilePalette.indexOf(argb)
-                            Box(
-                                Modifier
-                                    .size(52.dp)
-                                    .padding(5.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(argb))
-                                    .border(
-                                        if (idx == current) 3.dp else 1.dp,
-                                        if (idx == current) Color.Black
-                                        else Color.Gray,
-                                        CircleShape
-                                    )
-                                    .clickable { onPick(idx) }
+fun DockButton(kind: Int, editActive: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(52.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(Modifier.size(26.dp)) {
+            val white = Color.White
+            val stroke = Stroke(
+                width = 2.dp.toPx(),
+                cap = StrokeCap.Round,
+                join = androidx.compose.ui.graphics.StrokeJoin.Round
+            )
+            when (kind) {
+                0 -> {
+                    // App list: 3x3 dot grid.
+                    val r = 2.2.dp.toPx()
+                    for (i in 0..2) {
+                        for (j in 0..2) {
+                            drawCircle(
+                                white,
+                                r,
+                                Offset(
+                                    size.width * (0.22f + 0.28f * i),
+                                    size.height * (0.22f + 0.28f * j)
+                                )
                             )
                         }
                     }
                 }
+                1 -> {
+                    // Add widget: plus inside a rounded square.
+                    drawRoundRect(
+                        white,
+                        style = stroke,
+                        cornerRadius = CornerRadius(5.dp.toPx())
+                    )
+                    val cx = size.width / 2
+                    val cy = size.height / 2
+                    val a = 5.dp.toPx()
+                    drawLine(
+                        white,
+                        Offset(cx - a, cy),
+                        Offset(cx + a, cy),
+                        stroke.width,
+                        StrokeCap.Round
+                    )
+                    drawLine(
+                        white,
+                        Offset(cx, cy - a),
+                        Offset(cx, cy + a),
+                        stroke.width,
+                        StrokeCap.Round
+                    )
+                }
+                2 -> {
+                    // Background: picture icon (frame, sun, mountains).
+                    drawRoundRect(
+                        white,
+                        style = stroke,
+                        cornerRadius = CornerRadius(4.dp.toPx())
+                    )
+                    drawCircle(
+                        white,
+                        2.4.dp.toPx(),
+                        Offset(size.width * 0.34f, size.height * 0.34f)
+                    )
+                    val path = Path().apply {
+                        moveTo(size.width * 0.14f, size.height * 0.82f)
+                        lineTo(size.width * 0.42f, size.height * 0.52f)
+                        lineTo(size.width * 0.58f, size.height * 0.68f)
+                        lineTo(size.width * 0.70f, size.height * 0.56f)
+                        lineTo(size.width * 0.86f, size.height * 0.82f)
+                        close()
+                    }
+                    drawPath(path, white)
+                }
+                else -> {
+                    if (editActive) {
+                        // Done: check mark.
+                        val path = Path().apply {
+                            moveTo(size.width * 0.18f, size.height * 0.55f)
+                            lineTo(size.width * 0.42f, size.height * 0.78f)
+                            lineTo(size.width * 0.84f, size.height * 0.28f)
+                        }
+                        drawPath(path, white, style = stroke)
+                    } else {
+                        // Edit: pencil outline.
+                        val path = Path().apply {
+                            moveTo(size.width * 0.22f, size.height * 0.78f)
+                            lineTo(size.width * 0.30f, size.height * 0.58f)
+                            lineTo(size.width * 0.72f, size.height * 0.20f)
+                            lineTo(size.width * 0.80f, size.height * 0.28f)
+                            lineTo(size.width * 0.38f, size.height * 0.86f)
+                            close()
+                        }
+                        drawPath(path, white, style = stroke)
+                    }
+                }
             }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("閉じる") }
         }
-    )
+    }
 }
 
 @Composable
@@ -976,22 +1042,14 @@ fun StartScreen(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TextButton(onClick = onShowApps) {
-                Text("アプリ一覧", color = Color.White, fontSize = 14.sp)
-            }
-            TextButton(onClick = onAddWidget) {
-                Text("＋ウィジェット", color = Color.White, fontSize = 14.sp)
-            }
-            TextButton(onClick = onShowBackground) {
-                Text("背景", color = Color.White, fontSize = 14.sp)
-            }
-            TextButton(onClick = { editMode = !editMode }) {
-                Text(
-                    if (editMode) "完了" else "編集",
-                    color = Color.White,
-                    fontSize = 14.sp
-                )
-            }
+            DockButton(kind = 0, editActive = false, onClick = onShowApps)
+            DockButton(kind = 1, editActive = false, onClick = onAddWidget)
+            DockButton(kind = 2, editActive = false, onClick = onShowBackground)
+            DockButton(
+                kind = 3,
+                editActive = editMode,
+                onClick = { editMode = !editMode }
+            )
         }
     }
 }
@@ -1121,7 +1179,7 @@ fun TileMenuDialog(
     isWidget: Boolean,
     onDismiss: () -> Unit,
     onResize: () -> Unit,
-    onRecolor: () -> Unit,
+    onRecolor: (Int) -> Unit,
     onUnpin: () -> Unit
 ) {
     val sizeLabel = when (tile.size) {
@@ -1136,7 +1194,30 @@ fun TileMenuDialog(
             Column {
                 if (!isWidget) {
                     TextButton(onClick = onResize) { Text("サイズを変更する") }
-                    TextButton(onClick = onRecolor) { Text("色を変更する") }
+                    Text("色", fontSize = 13.sp, color = Color.Gray)
+                    TilePalette.chunked(4).forEach { rowColors ->
+                        Row {
+                            for (argb in rowColors) {
+                                val idx = TilePalette.indexOf(argb)
+                                Box(
+                                    Modifier
+                                        .size(46.dp)
+                                        .padding(4.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(argb))
+                                        .border(
+                                            if (idx == tile.colorIndex) 3.dp
+                                            else 1.dp,
+                                            if (idx == tile.colorIndex)
+                                                Color.Black
+                                            else Color.Gray,
+                                            CircleShape
+                                        )
+                                        .clickable { onRecolor(idx) }
+                                )
+                            }
+                        }
+                    }
                 }
                 TextButton(onClick = onUnpin) {
                     Text(if (isWidget) "ウィジェットを削除する" else "ピン留めを外す")
