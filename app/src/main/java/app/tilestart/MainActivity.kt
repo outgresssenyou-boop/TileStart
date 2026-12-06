@@ -1,10 +1,13 @@
 package app.tilestart
 
 import android.app.Activity
+import android.app.WallpaperManager
 import android.appwidget.AppWidgetManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -14,6 +17,7 @@ import android.graphics.Bitmap
 import android.widget.Toast
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -82,6 +86,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -93,17 +98,27 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -130,6 +145,31 @@ private fun Drawable.toBitmap(sizePx: Int = 192): Bitmap {
     return bmp
 }
 
+/**
+ * Current system wallpaper as a bitmap, center-cropped to the screen
+ * size. Glass mode draws this inside the app as the backdrop the tiles
+ * blur (Compose backdrop effects cannot see the wallpaper behind the
+ * window). Null when the wallpaper cannot be obtained.
+ */
+private fun loadWallpaperBitmap(context: Context): Bitmap? = runCatching {
+    val drawable = WallpaperManager.getInstance(context).drawable
+        ?: return null
+    val dm = context.resources.displayMetrics
+    val tw = dm.widthPixels
+    val th = dm.heightPixels
+    if (tw <= 0 || th <= 0) return null
+    val iw = drawable.intrinsicWidth.coerceAtLeast(1)
+    val ih = drawable.intrinsicHeight.coerceAtLeast(1)
+    val scale = max(tw.toFloat() / iw, th.toFloat() / ih)
+    val sw = (iw * scale).roundToInt()
+    val sh = (ih * scale).roundToInt()
+    val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    drawable.setBounds((tw - sw) / 2, (th - sh) / 2, (tw + sw) / 2, (th + sh) / 2)
+    drawable.draw(canvas)
+    bmp
+}.getOrNull()
+
 @Composable
 fun TileStartApp() {
     val context = LocalContext.current
@@ -147,6 +187,60 @@ fun TileStartApp() {
     var lockTiles by remember { mutableStateOf(AppStore.loadLock(context)) }
     var tiltEnabled by remember { mutableStateOf(AppStore.loadTilt(context)) }
     var showSettings by remember { mutableStateOf(false) }
+    var glassMode by remember { mutableStateOf(AppStore.loadGlass(context)) }
+
+    // ---- Glass mode (frosted tiles) ----
+    // Backdrop effects can only blur content drawn inside the app, so
+    // glass mode renders the wallpaper itself as the haze source layer
+    // instead of showing the system wallpaper through the window.
+    val hazeState = rememberHazeState()
+    var wallpaper by remember { mutableStateOf<Bitmap?>(null) }
+    var wallpaperRev by remember { mutableStateOf(0) }
+    DisposableEffect(glassMode) {
+        if (!glassMode) {
+            onDispose { }
+        } else {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(c: Context?, i: Intent?) {
+                    wallpaperRev++
+                }
+            }
+            context.registerReceiver(
+                receiver,
+                IntentFilter(Intent.ACTION_WALLPAPER_CHANGED)
+            )
+            onDispose { context.unregisterReceiver(receiver) }
+        }
+    }
+    LaunchedEffect(glassMode, wallpaperRev) {
+        if (glassMode) {
+            wallpaper = withContext(Dispatchers.Default) {
+                loadWallpaperBitmap(context)
+            }
+        }
+    }
+    // While glass mode is on, the window itself goes opaque: the
+    // in-app backdrop replaces the see-through window background.
+    val view = LocalView.current
+    SideEffect {
+        val window = (view.context as? Activity)?.window
+            ?: return@SideEffect
+        if (glassMode) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            window.setBackgroundDrawable(
+                android.graphics.drawable.ColorDrawable(
+                    android.graphics.Color.BLACK
+                )
+            )
+        } else {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            window.setBackgroundDrawable(
+                android.graphics.drawable.ColorDrawable(
+                    android.graphics.Color.TRANSPARENT
+                )
+            )
+        }
+    }
 
     // ---- Widget hosting ----
     val widgets = remember { WidgetHostManager(context) }
@@ -316,10 +410,42 @@ fun TileStartApp() {
         Modifier
             .fillMaxSize()
             .then(
-                if (bgChoice == BG_WALLPAPER) Modifier
+                if (glassMode || bgChoice == BG_WALLPAPER) Modifier
                 else Modifier.background(Color(BgColors[bgChoice]))
             )
     ) {
+        if (glassMode) {
+            // Backdrop for the frosted tiles: the wallpaper (or the
+            // chosen background color), drawn in-app as the haze
+            // source layer behind everything else.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .hazeSource(hazeState)
+            ) {
+                val wp = wallpaper
+                if (bgChoice != BG_WALLPAPER) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(Color(BgColors[bgChoice]))
+                    )
+                } else if (wp != null) {
+                    Image(
+                        wp.asImageBitmap(),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(Color(BgColors[0]))
+                    )
+                }
+            }
+        }
         HorizontalPager(
             state = pagerState,
             modifier = Modifier
@@ -339,6 +465,8 @@ fun TileStartApp() {
                     onShowBackground = { showBgDialog = true },
                     locked = lockTiles,
                     tiltEnabled = tiltEnabled,
+                    glassMode = glassMode,
+                    hazeState = hazeState,
                     onShowSettings = { showSettings = true },
                     onRelocate = { tile, c, r ->
                         val i = tiles.indexOfFirst { it.key == tile.key }
@@ -381,6 +509,11 @@ fun TileStartApp() {
             onTiltChange = {
                 tiltEnabled = it
                 AppStore.saveTilt(context, it)
+            },
+            glassMode = glassMode,
+            onGlassChange = {
+                glassMode = it
+                AppStore.saveGlass(context, it)
             },
             onShowBackground = {
                 showSettings = false
@@ -586,6 +719,8 @@ fun SettingsScreen(
     onLockChange: (Boolean) -> Unit,
     tiltEnabled: Boolean,
     onTiltChange: (Boolean) -> Unit,
+    glassMode: Boolean,
+    onGlassChange: (Boolean) -> Unit,
     onShowBackground: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -650,6 +785,26 @@ fun SettingsScreen(
                     )
                 }
                 Switch(checked = tiltEnabled, onCheckedChange = onTiltChange)
+            }
+            Spacer(Modifier.height(20.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "タイルの質感（フロスト）",
+                        color = Color.White,
+                        fontSize = 16.sp
+                    )
+                    Text(
+                        "タイルがすりガラス状になり、背面がぼけて透けます",
+                        color = Color.Gray,
+                        fontSize = 12.sp
+                    )
+                }
+                Switch(checked = glassMode, onCheckedChange = onGlassChange)
             }
             Spacer(Modifier.height(20.dp))
             TextButton(onClick = onShowBackground) {
@@ -724,6 +879,8 @@ fun StartScreen(
     onDraggingChanged: (Boolean) -> Unit,
     locked: Boolean,
     tiltEnabled: Boolean,
+    glassMode: Boolean,
+    hazeState: HazeState,
     onShowSettings: () -> Unit
 ) {
     // Windows Phone "turnstile" exit animation: on tap, tiles flip away
@@ -1230,7 +1387,9 @@ fun StartScreen(
                                             },
                                             modifier = Modifier.fillMaxSize(),
                                             tiltXState = tiltXState,
-                                            tiltYState = tiltYState
+                                            tiltYState = tiltYState,
+                                            glassMode = glassMode,
+                                            hazeState = hazeState
                                         )
                                     }
                                 }
@@ -1282,10 +1441,31 @@ fun TileView(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     tiltXState: State<Float>? = null,
-    tiltYState: State<Float>? = null
+    tiltYState: State<Float>? = null,
+    glassMode: Boolean = false,
+    hazeState: HazeState? = null
 ) {
     val iconBitmap = remember(app.pkg) { app.icon.toBitmap().asImageBitmap() }
     val bg = Color(TilePalette[tile.colorIndex % TilePalette.size])
+    // Frosted glass: blur the in-app backdrop and tint it with the
+    // tile's own color. Backdrop blur needs API 31 (RenderEffect); on
+    // API 30 the blur is disabled and the tint gets stronger instead,
+    // which still reads as a translucent tile.
+    val blurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val frostStyle = remember(tile.colorIndex, blurSupported) {
+        HazeBlurStyle {
+            blurRadius(if (blurSupported) 24.dp else 0.dp)
+            blurEnabled(blurSupported)
+            colorEffects(
+                listOf(
+                    HazeColorEffect.tint(
+                        bg.copy(alpha = if (blurSupported) 0.45f else 0.8f)
+                    )
+                )
+            )
+            noiseFactor(0.08f)
+        }
+    }
     // Per-tile stagger: columns sweep first, rows follow slightly.
     val delayFrac = ((index % 6) * 0.05f + (index / 6) * 0.02f).coerceAtMost(0.5f)
     val p = ((flipProgress - delayFrac) / 0.5f).coerceIn(0f, 1f)
@@ -1296,9 +1476,45 @@ fun TileView(
                 cameraDistance = 14f * density
                 alpha = 1f - p * 0.35f
             }
-            .background(bg)
+            .then(
+                if (glassMode && hazeState != null) {
+                    Modifier.hazeBlur(
+                        input = HazeInput.Sources(hazeState),
+                        style = frostStyle
+                    )
+                } else {
+                    Modifier.background(bg)
+                }
+            )
             .clickable(onClick = onClick)
     ) {
+        if (glassMode) {
+            // Frosted-glass dressing: a light frame and a soft
+            // highlight along the top edge, drawn over the blurred
+            // backdrop but under the icon and label.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .border(
+                        1.dp,
+                        Color.White.copy(alpha = 0.32f),
+                        RoundedCornerShape(6.dp)
+                    )
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(30.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.20f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+        }
         // Parallax: the icon and label slide a few dp with the tilt, so
         // the content visibly rides on the tilting panel instead of
         // looking pasted on top of it. Read in the layout phase via the
