@@ -286,7 +286,7 @@ fun TileStartApp() {
     }
     val pagerState = rememberPagerState(pageCount = { 2 })
     val scope = rememberCoroutineScope()
-    var menuTile by remember { mutableStateOf<TileItem?>(null) }
+    var menuTileKey by remember { mutableStateOf<String?>(null) }
     var bgChoice by remember { mutableStateOf(AppStore.loadBg(context)) }
     var showBgDialog by remember { mutableStateOf(false) }
     var tilesDragging by remember { mutableStateOf(false) }
@@ -613,7 +613,7 @@ fun TileStartApp() {
                     appsByPkg = appsByPkg,
                     widgets = widgets,
                     onTileClick = { launch(it.pkg) },
-                    onTileLongClick = { menuTile = it },
+                    onTileLongClick = { menuTileKey = it.key },
                     onShowApps = { scope.launch { pagerState.animateScrollToPage(1) } },
                     onAddWidget = { startAddWidget() },
                     onShowBackground = { showBgDialog = true },
@@ -678,47 +678,58 @@ fun TileStartApp() {
         )
     }
 
-    menuTile?.let { tile ->
-        val index = tiles.indexOfFirst { it.key == tile.key }
-        TileMenuDialog(
-            tile = tile,
-            isWidget = tile.widgetId >= 0,
-            onDismiss = { menuTile = null },
-            onResize = {
-                if (index >= 0) {
-                    val resized = tile.copy(size = tile.size.next())
-                    val fitsHere = resized.col + resized.size.colSpan <= 6 &&
-                        tiles.isAreaFree(
-                            resized.col, resized.row, resized.size,
-                            setOf(tile.key)
-                        )
-                    if (fitsHere) {
-                        tiles[index] = resized
-                    } else {
-                        val others = tiles.filter { it.key != tile.key }
-                        val (fc, fr) = others.firstFit(resized.size)
-                        tiles[index] = resized.copy(col = fc, row = fr)
+    menuTileKey?.let { key ->
+        // Resolve the tile fresh from the current list; never act on a
+        // snapshot captured when the menu was opened. A stale snapshot
+        // made resize target the placement-time tile, so it visibly
+        // applied only once per session.
+        val tile = tiles.firstOrNull { it.key == key }
+        if (tile != null) {
+            TileMenuDialog(
+                tile = tile,
+                isWidget = tile.widgetId >= 0,
+                onDismiss = { menuTileKey = null },
+                onResize = {
+                    val index = tiles.indexOfFirst { it.key == key }
+                    if (index >= 0) {
+                        val current = tiles[index]
+                        val resized = current.copy(size = current.size.next())
+                        val fitsHere = resized.col + resized.size.colSpan <= 6 &&
+                            tiles.isAreaFree(
+                                resized.col, resized.row, resized.size,
+                                setOf(current.key)
+                            )
+                        if (fitsHere) {
+                            tiles[index] = resized
+                        } else {
+                            val others = tiles.filter { it.key != current.key }
+                            val (fc, fr) = others.firstFit(resized.size)
+                            tiles[index] = resized.copy(col = fc, row = fr)
+                        }
+                        persist()
                     }
-                    persist()
+                    menuTileKey = null
+                },
+                onRecolor = { idx ->
+                    val index = tiles.indexOfFirst { it.key == key }
+                    if (index >= 0) {
+                        tiles[index] = tiles[index].copy(colorIndex = idx)
+                        persist()
+                    }
+                    menuTileKey = null
+                },
+                onUnpin = {
+                    val index = tiles.indexOfFirst { it.key == key }
+                    if (index >= 0) {
+                        val current = tiles[index]
+                        if (current.widgetId >= 0) widgets.delete(current.widgetId)
+                        tiles.removeAt(index)
+                        persist()
+                    }
+                    menuTileKey = null
                 }
-                menuTile = null
-            },
-            onRecolor = { idx ->
-                if (index >= 0) {
-                    tiles[index] = tile.copy(colorIndex = idx)
-                    persist()
-                }
-                menuTile = null
-            },
-            onUnpin = {
-                if (index >= 0) {
-                    if (tile.widgetId >= 0) widgets.delete(tile.widgetId)
-                    tiles.removeAt(index)
-                    persist()
-                }
-                menuTile = null
-            }
-        )
+            )
+        }
     }
 
     if (showBgDialog) {

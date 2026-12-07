@@ -10,6 +10,8 @@ import android.os.Bundle
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 
@@ -56,6 +58,10 @@ fun WidgetTileView(
     modifier: Modifier = Modifier
 ) {
     val info = widgets.info(tile.widgetId) ?: return
+    // The AndroidView factory below runs only once, so without this
+    // the long-click listener would keep invoking the first
+    // composition's lambda (closing over the placement-time tile).
+    val currentOnLongClick by rememberUpdatedState(onLongClick)
     BoxWithConstraints(modifier) {
         val wDp = maxWidth.value.toInt()
         val hDp = maxHeight.value.toInt()
@@ -64,7 +70,7 @@ fun WidgetTileView(
                 widgets.host.createView(ctx, tile.widgetId, info).apply {
                     setAppWidget(tile.widgetId, info)
                     setOnLongClickListener {
-                        onLongClick()
+                        currentOnLongClick()
                         true
                     }
                 }
