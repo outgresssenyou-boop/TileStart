@@ -70,6 +70,13 @@ fun WidgetTileView(
                 }
             },
             update = { view ->
+                // If Compose reused this host view for a different tile
+                // (e.g. after another tile was added or removed), re-bind
+                // it to this tile's widget; otherwise it keeps showing
+                // the previous tile's widget.
+                if (view.appWidgetId != tile.widgetId) {
+                    view.setAppWidget(tile.widgetId, info)
+                }
                 view.updateAppWidgetSize(Bundle(), wDp, hDp, wDp, hDp)
             },
             modifier = Modifier.fillMaxSize()

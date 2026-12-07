@@ -77,6 +77,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -1360,232 +1361,234 @@ fun StartScreen(
                         )
                     }
                     tiles.forEachIndexed { index, tile ->
-                        val isDragged = tile.key == dragKey
-                        val base = cellOffset(tile.col, tile.row)
-                        val shown = if (isDragged) dragVisual else base
-                        Box(
-                            Modifier
-                                .offset {
-                                    IntOffset(
-                                        shown.x.roundToInt(),
-                                        shown.y.roundToInt()
+                        key(tile.key) {
+                            val isDragged = tile.key == dragKey
+                            val base = cellOffset(tile.col, tile.row)
+                            val shown = if (isDragged) dragVisual else base
+                            Box(
+                                Modifier
+                                    .offset {
+                                        IntOffset(
+                                            shown.x.roundToInt(),
+                                            shown.y.roundToInt()
+                                        )
+                                    }
+                                    .size(tileWidth(tile.size), tileHeight(tile.size))
+                                    .zIndex(if (isDragged) 2f else 0f)
+                            ) {
+                                if (glassMode && tile.widgetId < 0) {
+                                    // Glass mode, app tile: no fake-thickness
+                                    // silhouette behind the tile (it showed
+                                    // through the translucent frost as dark
+                                    // bands). The frost itself is this static
+                                    // layer, outside the rotating face below,
+                                    // so backdrop sampling never shifts with
+                                    // the tilt.
+                                    FrostLayer(
+                                        tile = tile,
+                                        hazeState = hazeState,
+                                        modifier = Modifier.fillMaxSize()
                                     )
-                                }
-                                .size(tileWidth(tile.size), tileHeight(tile.size))
-                                .zIndex(if (isDragged) 2f else 0f)
-                        ) {
-                            if (glassMode && tile.widgetId < 0) {
-                                // Glass mode, app tile: no fake-thickness
-                                // silhouette behind the tile (it showed
-                                // through the translucent frost as dark
-                                // bands). The frost itself is this static
-                                // layer, outside the rotating face below,
-                                // so backdrop sampling never shifts with
-                                // the tilt.
-                                FrostLayer(
-                                    tile = tile,
-                                    hazeState = hazeState,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                // Fake thickness: a darkened silhouette
-                                // of the tile peeking out on the side the
-                                // tilt exposes.
-                                val baseColor = if (tile.widgetId >= 0) {
-                                    Color(0xFF3A3A3A)
                                 } else {
-                                    Color(
-                                        TilePalette[
-                                            tile.colorIndex % TilePalette.size
-                                        ]
+                                    // Fake thickness: a darkened silhouette
+                                    // of the tile peeking out on the side the
+                                    // tilt exposes.
+                                    val baseColor = if (tile.widgetId >= 0) {
+                                        Color(0xFF3A3A3A)
+                                    } else {
+                                        Color(
+                                            TilePalette[
+                                                tile.colorIndex % TilePalette.size
+                                            ]
+                                        )
+                                    }
+                                    Box(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .offset {
+                                                IntOffset(
+                                                    (-tiltYState.floatValue * 0.8f)
+                                                        .dp.roundToPx(),
+                                                    (tiltXState.floatValue * 0.8f)
+                                                        .dp.roundToPx()
+                                                )
+                                            }
+                                            .background(
+                                                baseColor.copy(
+                                                    red = baseColor.red * 0.45f,
+                                                    green = baseColor.green * 0.45f,
+                                                    blue = baseColor.blue * 0.45f
+                                                ),
+                                                RoundedCornerShape(6.dp)
+                                            )
                                     )
                                 }
                                 Box(
                                     Modifier
                                         .fillMaxSize()
-                                        .offset {
-                                            IntOffset(
-                                                (-tiltYState.floatValue * 0.8f)
-                                                    .dp.roundToPx(),
-                                                (tiltXState.floatValue * 0.8f)
-                                                    .dp.roundToPx()
-                                            )
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .graphicsLayer {
+                                            rotationX =
+                                                if (isDragged) 0f
+                                                else tiltXState.floatValue
+                                            rotationY =
+                                                if (isDragged) 0f
+                                                else tiltYState.floatValue
+                                            cameraDistance = 10f * this.density
                                         }
-                                        .background(
-                                            baseColor.copy(
-                                                red = baseColor.red * 0.45f,
-                                                green = baseColor.green * 0.45f,
-                                                blue = baseColor.blue * 0.45f
-                                            ),
-                                            RoundedCornerShape(6.dp)
-                                        )
-                                )
-                            }
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .graphicsLayer {
-                                        rotationX =
-                                            if (isDragged) 0f
-                                            else tiltXState.floatValue
-                                        rotationY =
-                                            if (isDragged) 0f
-                                            else tiltYState.floatValue
-                                        cameraDistance = 10f * this.density
-                                    }
-                            ) {
-                            if (tile.widgetId >= 0) {
-                                Box(Modifier.fillMaxSize()) {
-                                    if (widgets.info(tile.widgetId) != null) {
-                                        WidgetTileView(
-                                            widgets = widgets,
-                                            tile = tile,
-                                            onLongClick = { onTileLongClick(tile) },
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Box(
-                                            Modifier
-                                                .fillMaxSize()
-                                                .background(Color.DarkGray)
-                                                .combinedClickable(
-                                                    onClick = {},
-                                                    onLongClick = {
-                                                        onTileLongClick(tile)
-                                                    }
-                                                )
-                                        ) {
-                                            Text(
-                                                "ウィジェット（読み込めません）",
-                                                color = Color.White,
-                                                fontSize = 11.sp,
-                                                modifier = Modifier
-                                                    .align(Alignment.Center)
+                                ) {
+                                if (tile.widgetId >= 0) {
+                                    Box(Modifier.fillMaxSize()) {
+                                        if (widgets.info(tile.widgetId) != null) {
+                                            WidgetTileView(
+                                                widgets = widgets,
+                                                tile = tile,
+                                                onLongClick = { onTileLongClick(tile) },
+                                                modifier = Modifier.fillMaxSize()
                                             )
-                                        }
-                                    }
-                                    if (editMode) {
-                                        Box(
-                                            Modifier
-                                                .fillMaxSize()
-                                                .background(
-                                                    Color.White.copy(alpha = 0.22f)
-                                                )
-                                                .border(
-                                                    2.dp,
-                                                    Color.White,
-                                                    RoundedCornerShape(6.dp)
-                                                )
-                                                .pointerInput(tile.key) {
-                                                    detectTapGestures(
-                                                        onTap = {
+                                        } else {
+                                            Box(
+                                                Modifier
+                                                    .fillMaxSize()
+                                                    .background(Color.DarkGray)
+                                                    .combinedClickable(
+                                                        onClick = {},
+                                                        onLongClick = {
                                                             onTileLongClick(tile)
                                                         }
                                                     )
-                                                }
-                                                .pointerInput(tile.key) {
-                                                    detectDragGestures(
-                                                        onDragStart = {
-                                                            beginDrag(tile.key)
-                                                        },
-                                                        onDrag = { change, amount ->
-                                                            change.consume()
-                                                            dragBy(amount)
-                                                        },
-                                                        onDragEnd = {
-                                                            endDrag(
-                                                                tile.key,
-                                                                allowMenu = false
-                                                            )
-                                                        },
-                                                        onDragCancel = {
-                                                            cancelDrag()
-                                                        }
+                                            ) {
+                                                Text(
+                                                    "ウィジェット（読み込めません）",
+                                                    color = Color.White,
+                                                    fontSize = 11.sp,
+                                                    modifier = Modifier
+                                                        .align(Alignment.Center)
+                                                )
+                                            }
+                                        }
+                                        if (editMode) {
+                                            Box(
+                                                Modifier
+                                                    .fillMaxSize()
+                                                    .background(
+                                                        Color.White.copy(alpha = 0.22f)
                                                     )
-                                                }
+                                                    .border(
+                                                        2.dp,
+                                                        Color.White,
+                                                        RoundedCornerShape(6.dp)
+                                                    )
+                                                    .pointerInput(tile.key) {
+                                                        detectTapGestures(
+                                                            onTap = {
+                                                                onTileLongClick(tile)
+                                                            }
+                                                        )
+                                                    }
+                                                    .pointerInput(tile.key) {
+                                                        detectDragGestures(
+                                                            onDragStart = {
+                                                                beginDrag(tile.key)
+                                                            },
+                                                            onDrag = { change, amount ->
+                                                                change.consume()
+                                                                dragBy(amount)
+                                                            },
+                                                            onDragEnd = {
+                                                                endDrag(
+                                                                    tile.key,
+                                                                    allowMenu = false
+                                                                )
+                                                            },
+                                                            onDragCancel = {
+                                                                cancelDrag()
+                                                            }
+                                                        )
+                                                    }
+                                            ) {
+                                                Text(
+                                                    "ドラッグで移動／タップでメニュー",
+                                                    color = Color.White,
+                                                    fontSize = 11.sp,
+                                                    modifier = Modifier
+                                                        .align(Alignment.Center)
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    val app = appsByPkg[tile.pkg]
+                                    if (app != null) {
+                                        // Normal mode: NO drag at all (tiles
+                                        // cannot be moved by accident); a plain
+                                        // long-press opens the menu, so reaching
+                                        // the color/size actions never competes
+                                        // with a drag. Edit mode keeps the
+                                        // long-press drag.
+                                        val gestureMod = if (editMode) {
+                                            Modifier.pointerInput(
+                                                tile.key, editMode
+                                            ) {
+                                                detectDragGesturesAfterLongPress(
+                                                    onDragStart = {
+                                                        beginDrag(tile.key)
+                                                    },
+                                                    onDrag = { change, amount ->
+                                                        change.consume()
+                                                        dragBy(amount)
+                                                    },
+                                                    onDragEnd = {
+                                                        endDrag(
+                                                            tile.key,
+                                                            allowMenu = true
+                                                        )
+                                                    },
+                                                    onDragCancel = { cancelDrag() }
+                                                )
+                                            }
+                                        } else {
+                                            Modifier.pointerInput(
+                                                tile.key, editMode
+                                            ) {
+                                                detectTapGestures(
+                                                    onLongPress = {
+                                                        onTileLongClick(tile)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        Box(
+                                            Modifier
+                                                .fillMaxSize()
+                                                .then(gestureMod)
                                         ) {
-                                            Text(
-                                                "ドラッグで移動／タップでメニュー",
-                                                color = Color.White,
-                                                fontSize = 11.sp,
-                                                modifier = Modifier
-                                                    .align(Alignment.Center)
+                                            TileView(
+                                                tile = tile,
+                                                app = app,
+                                                index = index,
+                                                flipProgress = flip.value,
+                                                onClick = {
+                                                    // In edit mode a tap opens
+                                                    // the menu (same as widget
+                                                    // tiles); it must not launch.
+                                                    if (editMode) {
+                                                        onTileLongClick(tile)
+                                                    } else {
+                                                        onTileTap(tile)
+                                                    }
+                                                },
+                                                modifier = Modifier.fillMaxSize(),
+                                                tiltXState = tiltXState,
+                                                tiltYState = tiltYState,
+                                                glassMode = glassMode,
+                                                hazeState = hazeState,
+                                                externalFrost = glassMode
                                             )
                                         }
                                     }
                                 }
-                            } else {
-                                val app = appsByPkg[tile.pkg]
-                                if (app != null) {
-                                    // Normal mode: NO drag at all (tiles
-                                    // cannot be moved by accident); a plain
-                                    // long-press opens the menu, so reaching
-                                    // the color/size actions never competes
-                                    // with a drag. Edit mode keeps the
-                                    // long-press drag.
-                                    val gestureMod = if (editMode) {
-                                        Modifier.pointerInput(
-                                            tile.key, editMode
-                                        ) {
-                                            detectDragGesturesAfterLongPress(
-                                                onDragStart = {
-                                                    beginDrag(tile.key)
-                                                },
-                                                onDrag = { change, amount ->
-                                                    change.consume()
-                                                    dragBy(amount)
-                                                },
-                                                onDragEnd = {
-                                                    endDrag(
-                                                        tile.key,
-                                                        allowMenu = true
-                                                    )
-                                                },
-                                                onDragCancel = { cancelDrag() }
-                                            )
-                                        }
-                                    } else {
-                                        Modifier.pointerInput(
-                                            tile.key, editMode
-                                        ) {
-                                            detectTapGestures(
-                                                onLongPress = {
-                                                    onTileLongClick(tile)
-                                                }
-                                            )
-                                        }
-                                    }
-                                    Box(
-                                        Modifier
-                                            .fillMaxSize()
-                                            .then(gestureMod)
-                                    ) {
-                                        TileView(
-                                            tile = tile,
-                                            app = app,
-                                            index = index,
-                                            flipProgress = flip.value,
-                                            onClick = {
-                                                // In edit mode a tap opens
-                                                // the menu (same as widget
-                                                // tiles); it must not launch.
-                                                if (editMode) {
-                                                    onTileLongClick(tile)
-                                                } else {
-                                                    onTileTap(tile)
-                                                }
-                                            },
-                                            modifier = Modifier.fillMaxSize(),
-                                            tiltXState = tiltXState,
-                                            tiltYState = tiltYState,
-                                            glassMode = glassMode,
-                                            hazeState = hazeState,
-                                            externalFrost = glassMode
-                                        )
-                                    }
                                 }
-                            }
                             }
                         }
                     }
