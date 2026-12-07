@@ -77,14 +77,14 @@ data class AppInfo(
 /** Home-screen background choices; index BG_WALLPAPER means "system wallpaper". */
 val BgColors: List<Int> = listOf(
     0xFF0B0B0B.toInt(), // black
-    0xFF232326.toInt(), // dark gray
-    0xFF0E1A2B.toInt(), // navy
-    0xFF2B0E18.toInt(), // wine
-    0xFF0E241A.toInt(), // dark green
-    0xFF1B4F9C.toInt(), // bright blue
+    0xFF4A4A52.toInt(), // gray
+    0xFF1B3A6B.toInt(), // navy
+    0xFF5B2A86.toInt(), // purple
+    0xFF1F6B3A.toInt(), // green
+    0xFF2E7CD6.toInt(), // blue
     0xFF0E6B6B.toInt(), // teal
-    0xFF7A2440.toInt(), // bright wine
-    0xFF5A5A60.toInt()  // bright gray
+    0xFF7A2440.toInt(), // wine
+    0xFF8A8A92.toInt()  // light gray
 )
 // Must equal BgColors.size: stored bg values are indices into
 // BgColors, and BG_WALLPAPER is the sentinel one past the last color.
