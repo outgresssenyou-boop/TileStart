@@ -621,7 +621,11 @@ fun TileStartApp() {
                 appListContent = {
                     AppListScreen(
                         apps = apps,
-                        wallpaperMode = bgChoice == BG_WALLPAPER,
+                        backgroundColor = if (bgChoice == BG_WALLPAPER) {
+                            Color(0xFF101418)
+                        } else {
+                            Color(BgColors[bgChoice])
+                        },
                         pinned = tiles.map { it.pkg }.toSet(),
                         onAppClick = { launch(it.pkg) },
                         onPin = { app ->
@@ -1884,7 +1888,7 @@ fun TileView(
 @Composable
 fun AppListScreen(
     apps: List<AppInfo>,
-    wallpaperMode: Boolean,
+    backgroundColor: Color = Color(0xFF101418),
     pinned: Set<String>,
     onAppClick: (AppInfo) -> Unit,
     onPin: (AppInfo) -> Unit,
@@ -1893,10 +1897,11 @@ fun AppListScreen(
     LazyColumn(
         Modifier
             .fillMaxSize()
-            .background(
-                if (wallpaperMode) Color(0xFF111111).copy(alpha = 0.88f)
-                else Color.Transparent
-            ),
+            // Opaque fill: the list overlays the tile grid, so its
+            // rows need a solid backdrop to stay readable. The
+            // caller resolves this to the chosen background color,
+            // or a near-black neutral over the system wallpaper.
+            .background(backgroundColor),
         // The dock overlays the bottom of the list; keep the last
         // rows scrollable clear of it.
         contentPadding = PaddingValues(bottom = bottomPadding)
