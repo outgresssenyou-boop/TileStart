@@ -139,6 +139,26 @@ class MainActivity : ComponentActivity() {
         )
         setContent { TileStartApp() }
     }
+
+    /**
+     * Bridge for the widget configure flow: the host API delivers its
+     * result to onActivityResult (below), while the add-widget state
+     * lives in the TileStartApp composable. The composable registers
+     * this handler; it receives the result code.
+     */
+    var widgetConfigureResultHandler: ((Int) -> Unit)? = null
+
+    @Deprecated("Widget configure results arrive through the host API")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_CONFIGURE_WIDGET) {
+            widgetConfigureResultHandler?.invoke(resultCode)
+        }
+    }
+
+    companion object {
+        const val REQUEST_CONFIGURE_WIDGET = 9001
+    }
 }
 
 private fun Drawable.toBitmap(sizePx: Int = 192): Bitmap {
@@ -389,6 +409,25 @@ fun TileStartApp() {
         }
     }
 
+    // The host's configure API reports back through the activity's
+    // onActivityResult, not an ActivityResultLauncher: forward that
+    // result into the add-widget flow here.
+    DisposableEffect(Unit) {
+        val activity = context as? MainActivity
+        activity?.widgetConfigureResultHandler = { resultCode ->
+            val id = pendingWidgetId
+            if (id >= 0) {
+                if (resultCode == Activity.RESULT_OK) finishAddWidget(id)
+                else cancelAddWidget(id)
+            }
+        }
+        onDispose {
+            if (activity?.widgetConfigureResultHandler != null) {
+                activity.widgetConfigureResultHandler = null
+            }
+        }
+    }
+
     val configLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -402,11 +441,21 @@ fun TileStartApp() {
     fun proceedToConfigOrFinish(id: Int) {
         val configure: ComponentName? = widgets.info(id)?.configure
         if (configure != null) {
-            // The configure activity must be addressed explicitly by
-            // component: an implicit ACTION_APPWIDGET_CONFIGURE intent
-            // does not resolve to it (Google Photos' widget setup is
-            // the classic case). If it still cannot be launched, place
-            // the widget anyway instead of dropping the whole add.
+            // Prefer the host's official configure API: some providers
+            // (Google Photos' frame-style setup is the reported case)
+            // fail with "a problem occurred" when the configure intent
+            // is built and launched by the app itself. The result comes
+            // back through onActivityResult -> the handler above.
+            val activity = context as? Activity
+            val launchedByHost = activity != null && widgets.startConfigure(
+                activity, id, MainActivity.REQUEST_CONFIGURE_WIDGET
+            )
+            if (launchedByHost) return
+            // Fallback: launch the configure activity ourselves. It must
+            // be addressed explicitly by component: an implicit
+            // ACTION_APPWIDGET_CONFIGURE intent does not resolve to it.
+            // If it still cannot be launched, place the widget anyway
+            // instead of dropping the whole add.
             val launched = runCatching {
                 configLauncher.launch(
                     Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)

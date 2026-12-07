@@ -1,5 +1,6 @@
 package app.tilestart
 
+import android.app.Activity
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
@@ -26,6 +27,21 @@ class WidgetHostManager(context: Context) {
         manager.getInstalledProviders().firstOrNull { it.provider == component }
     fun bind(id: Int, provider: ComponentName): Boolean =
         manager.bindAppWidgetIdIfAllowed(id, provider, null)
+
+    /**
+     * Opens the widget's configure activity through the host's official
+     * API. Some providers (Google Photos is the known case) reject a
+     * configure intent built and launched by the app itself, so this is
+     * the preferred route; the result comes back to the activity's
+     * onActivityResult under [requestCode]. Returns false when the
+     * launch itself failed, so the caller can fall back.
+     */
+    fun startConfigure(activity: Activity, id: Int, requestCode: Int): Boolean =
+        runCatching {
+            host.startAppWidgetConfigureActivityForResult(
+                activity, id, 0, requestCode, null
+            )
+        }.isSuccess
 
     companion object {
         const val HOST_ID = 1024
