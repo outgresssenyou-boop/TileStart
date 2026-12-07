@@ -93,6 +93,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -934,23 +935,28 @@ fun BackgroundDialog(
         title = { Text("背景") },
         text = {
             Column {
-                Row {
-                    for (argb in BgColors) {
-                        val idx = BgColors.indexOf(argb)
-                        Box(
-                            Modifier
-                                .size(52.dp)
-                                .padding(5.dp)
-                                .clip(CircleShape)
-                                .background(Color(argb))
-                                .border(
-                                    if (idx == current) 3.dp else 1.dp,
-                                    if (idx == current) Color.White
-                                    else Color.Gray,
-                                    CircleShape
-                                )
-                                .clickable { onPick(idx) }
-                        )
+                // Wrap the swatches: a single Row of all colors is
+                // wider than the dialog, so the later (brighter)
+                // colors were pushed off-screen and unreachable.
+                for (rowColors in BgColors.chunked(5)) {
+                    Row {
+                        for (argb in rowColors) {
+                            val idx = BgColors.indexOf(argb)
+                            Box(
+                                Modifier
+                                    .size(52.dp)
+                                    .padding(5.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(argb))
+                                    .border(
+                                        if (idx == current) 3.dp else 1.dp,
+                                        if (idx == current) Color.White
+                                        else Color.Gray,
+                                        CircleShape
+                                    )
+                                    .clickable { onPick(idx) }
+                            )
+                        }
                     }
                 }
                 TextButton(onClick = { onPick(BG_WALLPAPER) }) {
@@ -1596,6 +1602,15 @@ fun FrostLayer(
     }
     Box(
         modifier
+            // Static drop shadow: glass tiles have no fake-thickness
+            // silhouette behind them (see StartScreen), so without a
+            // shadow the frost plate floats and only the icon seems
+            // to drift with the tilt. This layer never rotates, so
+            // the shadow stays put and grounds the tile.
+            .shadow(
+                elevation = 6.dp,
+                shape = RoundedCornerShape(6.dp)
+            )
             .clip(RoundedCornerShape(6.dp))
             .hazeBlur(
                 input = HazeInput.Sources(hazeState),
