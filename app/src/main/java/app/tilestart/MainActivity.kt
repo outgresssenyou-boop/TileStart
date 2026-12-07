@@ -22,6 +22,7 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -66,8 +67,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -103,6 +102,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -284,8 +284,9 @@ fun TileStartApp() {
     val tiles = remember {
         mutableStateListOf<TileItem>().apply { addAll(AppStore.loadTiles(context, apps)) }
     }
-    val pagerState = rememberPagerState(pageCount = { 2 })
-    val scope = rememberCoroutineScope()
+    // The all-apps list is a state-driven overlay above the tile
+    // screen (below the dock), not a pager page: no swipe navigation.
+    var showAppList by remember { mutableStateOf(false) }
     var menuTileKey by remember { mutableStateOf<String?>(null) }
     var bgChoice by remember { mutableStateOf(AppStore.loadBg(context)) }
     var showBgDialog by remember { mutableStateOf(false) }
@@ -294,6 +295,9 @@ fun TileStartApp() {
     var tiltEnabled by remember { mutableStateOf(AppStore.loadTilt(context)) }
     var showSettings by remember { mutableStateOf(false) }
     var glassMode by remember { mutableStateOf(AppStore.loadGlass(context)) }
+
+    // Back closes the app list before anything else.
+    BackHandler(enabled = showAppList) { showAppList = false }
 
     // ---- Glass mode (frosted tiles) ----
     // Backdrop effects can only blur content drawn inside the app, so
@@ -600,55 +604,61 @@ fun TileStartApp() {
                 // wallpaper shows through instead of a black fill.
             }
         }
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier
+        Box(
+            Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars),
-            userScrollEnabled = !tilesDragging
-        ) { page ->
-            if (page == 0) {
-                StartScreen(
-                    tiles = tiles,
-                    appsByPkg = appsByPkg,
-                    widgets = widgets,
-                    onTileClick = { launch(it.pkg) },
-                    onTileLongClick = { menuTileKey = it.key },
-                    onShowApps = { scope.launch { pagerState.animateScrollToPage(1) } },
-                    onAddWidget = { startAddWidget() },
-                    onShowBackground = { showBgDialog = true },
-                    locked = lockTiles,
-                    tiltEnabled = tiltEnabled,
-                    glassMode = glassMode,
-                    hazeState = hazeState,
-                    onShowSettings = { showSettings = true },
-                    onRelocate = { tile, c, r ->
-                        val i = tiles.indexOfFirst { it.key == tile.key }
-                        if (i >= 0) tiles[i] = tiles[i].copy(col = c, row = r)
-                    },
-                    onPersist = { persist() },
-                    onDraggingChanged = { tilesDragging = it }
-                )
-            } else {
-                AppListScreen(
-                    apps = apps,
-                    wallpaperMode = bgChoice == BG_WALLPAPER,
-                    pinned = tiles.map { it.pkg }.toSet(),
-                    onAppClick = { launch(it.pkg) },
-                    onPin = { app ->
-                        val (fc, fr) = tiles.firstFit(TileSize.MEDIUM)
-                        tiles += TileItem(
-                            pkg = app.pkg,
-                            size = TileSize.MEDIUM,
-                            colorIndex = 0,
-                            col = fc,
-                            row = fr
-                        )
-                        persist()
-                        scope.launch { pagerState.animateScrollToPage(0) }
-                    }
-                )
-            }
+                .windowInsetsPadding(WindowInsets.statusBars)
+        ) {
+            StartScreen(
+                tiles = tiles,
+                appsByPkg = appsByPkg,
+                widgets = widgets,
+                onTileClick = { launch(it.pkg) },
+                onTileLongClick = { menuTileKey = it.key },
+                onToggleApps = { showAppList = !showAppList },
+                showAppList = showAppList,
+                onCloseAppList = { showAppList = false },
+                appListContent = {
+                    AppListScreen(
+                        apps = apps,
+                        wallpaperMode = bgChoice == BG_WALLPAPER,
+                        pinned = tiles.map { it.pkg }.toSet(),
+                        onAppClick = { launch(it.pkg) },
+                        onPin = { app ->
+                            val (fc, fr) = tiles.firstFit(TileSize.MEDIUM)
+                            tiles += TileItem(
+                                pkg = app.pkg,
+                                size = TileSize.MEDIUM,
+                                colorIndex = 0,
+                                col = fc,
+                                row = fr
+                            )
+                            persist()
+                            showAppList = false
+                        },
+                        bottomPadding = 96.dp
+                    )
+                },
+                onAddWidget = {
+                    showAppList = false
+                    startAddWidget()
+                },
+                onShowBackground = { showBgDialog = true },
+                locked = lockTiles,
+                tiltEnabled = tiltEnabled,
+                glassMode = glassMode,
+                hazeState = hazeState,
+                onShowSettings = {
+                    showAppList = false
+                    showSettings = true
+                },
+                onRelocate = { tile, c, r ->
+                    val i = tiles.indexOfFirst { it.key == tile.key }
+                    if (i >= 0) tiles[i] = tiles[i].copy(col = c, row = r)
+                },
+                onPersist = { persist() },
+                onDraggingChanged = { tilesDragging = it }
+            )
         }
     }
 
@@ -1058,7 +1068,10 @@ fun StartScreen(
     widgets: WidgetHostManager,
     onTileClick: (TileItem) -> Unit,
     onTileLongClick: (TileItem) -> Unit,
-    onShowApps: () -> Unit,
+    onToggleApps: () -> Unit,
+    showAppList: Boolean,
+    onCloseAppList: () -> Unit,
+    appListContent: @Composable () -> Unit,
     onAddWidget: () -> Unit,
     onShowBackground: () -> Unit,
     onRelocate: (TileItem, Int, Int) -> Unit,
@@ -1606,6 +1619,11 @@ fun StartScreen(
                 }
             }
         }
+        // All-apps list overlay: above the tile grid, below the dock,
+        // so the dock stays visible and tappable while it is open.
+        if (showAppList) {
+            appListContent()
+        }
         // Bottom dock: replaces the old text header.
         Row(
             Modifier
@@ -1625,13 +1643,20 @@ fun StartScreen(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            DockButton(kind = 0, editActive = false, onClick = onShowApps)
+            DockButton(kind = 0, editActive = false, onClick = onToggleApps)
             DockButton(kind = 1, editActive = false, onClick = onAddWidget)
             DockButton(
                 kind = 3,
                 editActive = editMode,
                 dimmed = locked,
-                onClick = { if (!locked) editMode = !editMode }
+                onClick = {
+                    if (!locked) {
+                        // From the app list, go back home first; edit
+                        // mode belongs to the tile screen.
+                        if (showAppList) onCloseAppList()
+                        editMode = !editMode
+                    }
+                }
             )
             DockButton(kind = 4, editActive = false, onClick = onShowSettings)
         }
@@ -1862,7 +1887,8 @@ fun AppListScreen(
     wallpaperMode: Boolean,
     pinned: Set<String>,
     onAppClick: (AppInfo) -> Unit,
-    onPin: (AppInfo) -> Unit
+    onPin: (AppInfo) -> Unit,
+    bottomPadding: Dp = 0.dp
 ) {
     LazyColumn(
         Modifier
@@ -1870,7 +1896,10 @@ fun AppListScreen(
             .background(
                 if (wallpaperMode) Color(0xFF111111).copy(alpha = 0.88f)
                 else Color.Transparent
-            )
+            ),
+        // The dock overlays the bottom of the list; keep the last
+        // rows scrollable clear of it.
+        contentPadding = PaddingValues(bottom = bottomPadding)
     ) {
         item {
             Text(
