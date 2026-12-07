@@ -161,14 +161,23 @@ private fun loadWallpaperBitmap(context: Context): Bitmap? = runCatching {
     val tw = dm.widthPixels
     val th = dm.heightPixels
     if (tw <= 0 || th <= 0) return null
-    val iw = drawable.intrinsicWidth.coerceAtLeast(1)
-    val ih = drawable.intrinsicHeight.coerceAtLeast(1)
-    val scale = max(tw.toFloat() / iw, th.toFloat() / ih)
-    val sw = (iw * scale).roundToInt()
-    val sh = (ih * scale).roundToInt()
     val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
-    drawable.setBounds((tw - sw) / 2, (th - sh) / 2, (tw + sw) / 2, (th + sh) / 2)
+    val iw = drawable.intrinsicWidth
+    val ih = drawable.intrinsicHeight
+    if (iw < 1 || ih < 1) {
+        // No usable intrinsic size: solid-color and gradient wallpapers
+        // report -1 here, and scaling from a coerced 1x1 produced a
+        // garbage (black) bitmap. Stretch over the whole screen instead.
+        drawable.setBounds(0, 0, tw, th)
+    } else {
+        val scale = max(tw.toFloat() / iw, th.toFloat() / ih)
+        val sw = (iw * scale).roundToInt().coerceAtLeast(1)
+        val sh = (ih * scale).roundToInt().coerceAtLeast(1)
+        drawable.setBounds(
+            (tw - sw) / 2, (th - sh) / 2, (tw + sw) / 2, (th + sh) / 2
+        )
+    }
     drawable.draw(canvas)
     bmp
 }.getOrNull()
@@ -235,8 +244,19 @@ fun TileStartApp() {
     }
     LaunchedEffect(glassMode, wallpaperRev) {
         if (glassMode) {
-            wallpaper = withContext(Dispatchers.Default) {
-                loadWallpaperBitmap(context)
+            // Retry a few times on failure: right after a wallpaper
+            // change the fetch can briefly come back null. And never
+            // overwrite a good bitmap with null — the backdrop would
+            // fall back to the near-black BgColors[0].
+            for (waitMs in longArrayOf(0L, 300L, 800L)) {
+                if (waitMs > 0) delay(waitMs)
+                val bmp = withContext(Dispatchers.Default) {
+                    loadWallpaperBitmap(context)
+                }
+                if (bmp != null) {
+                    wallpaper = bmp
+                    break
+                }
             }
         }
     }
@@ -248,10 +268,22 @@ fun TileStartApp() {
             ?: return@SideEffect
         if (glassMode) {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            // Use the wallpaper bitmap itself as the window background
+            // once we have it: the system wallpaper picker's preview is
+            // drawn over this window, and a plain black background made
+            // that preview come up black. SideEffect re-runs whenever
+            // `wallpaper` changes because it is read during composition.
+            val wp = wallpaper
             window.setBackgroundDrawable(
-                android.graphics.drawable.ColorDrawable(
-                    android.graphics.Color.BLACK
-                )
+                if (wp != null) {
+                    android.graphics.drawable.BitmapDrawable(
+                        view.resources, wp
+                    )
+                } else {
+                    android.graphics.drawable.ColorDrawable(
+                        android.graphics.Color.BLACK
+                    )
+                }
             )
         } else {
             window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
@@ -1229,37 +1261,53 @@ fun StartScreen(
                                 .size(tileWidth(tile.size), tileHeight(tile.size))
                                 .zIndex(if (isDragged) 2f else 0f)
                         ) {
-                            // Fake thickness: a darkened silhouette of the
-                            // tile peeking out on the side the tilt exposes.
-                            val baseColor = if (tile.widgetId >= 0) {
-                                Color(0xFF3A3A3A)
+                            if (glassMode && tile.widgetId < 0) {
+                                // Glass mode, app tile: no fake-thickness
+                                // silhouette behind the tile (it showed
+                                // through the translucent frost as dark
+                                // bands). The frost itself is this static
+                                // layer, outside the rotating face below,
+                                // so backdrop sampling never shifts with
+                                // the tilt.
+                                FrostLayer(
+                                    tile = tile,
+                                    hazeState = hazeState,
+                                    modifier = Modifier.fillMaxSize()
+                                )
                             } else {
-                                Color(
-                                    TilePalette[
-                                        tile.colorIndex % TilePalette.size
-                                    ]
+                                // Fake thickness: a darkened silhouette
+                                // of the tile peeking out on the side the
+                                // tilt exposes.
+                                val baseColor = if (tile.widgetId >= 0) {
+                                    Color(0xFF3A3A3A)
+                                } else {
+                                    Color(
+                                        TilePalette[
+                                            tile.colorIndex % TilePalette.size
+                                        ]
+                                    )
+                                }
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .offset {
+                                            IntOffset(
+                                                (-tiltYState.floatValue * 0.8f)
+                                                    .dp.roundToPx(),
+                                                (tiltXState.floatValue * 0.8f)
+                                                    .dp.roundToPx()
+                                            )
+                                        }
+                                        .background(
+                                            baseColor.copy(
+                                                red = baseColor.red * 0.45f,
+                                                green = baseColor.green * 0.45f,
+                                                blue = baseColor.blue * 0.45f
+                                            ),
+                                            RoundedCornerShape(6.dp)
+                                        )
                                 )
                             }
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .offset {
-                                        IntOffset(
-                                            (-tiltYState.floatValue * 0.8f)
-                                                .dp.roundToPx(),
-                                            (tiltXState.floatValue * 0.8f)
-                                                .dp.roundToPx()
-                                        )
-                                    }
-                                    .background(
-                                        baseColor.copy(
-                                            red = baseColor.red * 0.45f,
-                                            green = baseColor.green * 0.45f,
-                                            blue = baseColor.blue * 0.45f
-                                        ),
-                                        RoundedCornerShape(6.dp)
-                                    )
-                            )
                             Box(
                                 Modifier
                                     .fillMaxSize()
@@ -1419,7 +1467,8 @@ fun StartScreen(
                                             tiltXState = tiltXState,
                                             tiltYState = tiltYState,
                                             glassMode = glassMode,
-                                            hazeState = hazeState
+                                            hazeState = hazeState,
+                                            externalFrost = glassMode
                                         )
                                     }
                                 }
@@ -1462,6 +1511,73 @@ fun StartScreen(
     }
 }
 
+/**
+ * Static frosted-glass background for one app tile in glass mode.
+ *
+ * This deliberately lives OUTSIDE the tilt-rotating face layer: when
+ * the haze blur sat inside the rotating layer, the backdrop sampling
+ * shifted with every rotation step (seen as flickering dark bands),
+ * and the fake-thickness silhouette showed through the translucent
+ * frost. The frost now stays perfectly still; only the icon and label
+ * (inside TileView) ride the tilt and the flip.
+ */
+@Composable
+fun FrostLayer(
+    tile: TileItem,
+    hazeState: HazeState,
+    modifier: Modifier = Modifier
+) {
+    val bg = Color(TilePalette[tile.colorIndex % TilePalette.size])
+    val blurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val frostStyle = remember(tile.colorIndex, blurSupported) {
+        HazeBlurStyle {
+            blurRadius(if (blurSupported) 24.dp else 0.dp)
+            blurEnabled(blurSupported)
+            colorEffects(
+                listOf(
+                    HazeColorEffect.tint(
+                        bg.copy(alpha = if (blurSupported) 0.45f else 0.8f)
+                    )
+                )
+            )
+            noiseFactor(0.08f)
+        }
+    }
+    Box(
+        modifier
+            .clip(RoundedCornerShape(6.dp))
+            .hazeBlur(
+                input = HazeInput.Sources(hazeState),
+                style = frostStyle
+            )
+    ) {
+        // Same dressing TileView used to draw over its own blur: a
+        // light frame and a soft highlight along the top edge.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .border(
+                    1.dp,
+                    Color.White.copy(alpha = 0.32f),
+                    RoundedCornerShape(6.dp)
+                )
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(30.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.20f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+    }
+}
+
 @Composable
 fun TileView(
     tile: TileItem,
@@ -1473,7 +1589,8 @@ fun TileView(
     tiltXState: State<Float>? = null,
     tiltYState: State<Float>? = null,
     glassMode: Boolean = false,
-    hazeState: HazeState? = null
+    hazeState: HazeState? = null,
+    externalFrost: Boolean = false
 ) {
     val iconBitmap = remember(app.pkg) { app.icon.toBitmap().asImageBitmap() }
     val bg = Color(TilePalette[tile.colorIndex % TilePalette.size])
@@ -1507,21 +1624,25 @@ fun TileView(
                 alpha = 1f - p * 0.35f
             }
             .then(
-                if (glassMode && hazeState != null) {
-                    Modifier.hazeBlur(
+                when {
+                    // External frost: the caller draws FrostLayer behind
+                    // us, so we stay transparent and only carry the icon
+                    // and label.
+                    externalFrost -> Modifier
+                    glassMode && hazeState != null -> Modifier.hazeBlur(
                         input = HazeInput.Sources(hazeState),
                         style = frostStyle
                     )
-                } else {
-                    Modifier.background(bg)
+                    else -> Modifier.background(bg)
                 }
             )
             .clickable(onClick = onClick)
     ) {
-        if (glassMode) {
+        if (glassMode && !externalFrost) {
             // Frosted-glass dressing: a light frame and a soft
             // highlight along the top edge, drawn over the blurred
-            // backdrop but under the icon and label.
+            // backdrop but under the icon and label. With an external
+            // frost layer, FrostLayer draws this instead.
             Box(
                 Modifier
                     .fillMaxSize()
