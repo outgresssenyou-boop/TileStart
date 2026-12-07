@@ -72,7 +72,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -98,7 +97,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -260,40 +258,12 @@ fun TileStartApp() {
             }
         }
     }
-    // While glass mode is on, the window itself goes opaque: the
-    // in-app backdrop replaces the see-through window background.
-    val view = LocalView.current
-    SideEffect {
-        val window = (view.context as? Activity)?.window
-            ?: return@SideEffect
-        if (glassMode) {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-            // Use the wallpaper bitmap itself as the window background
-            // once we have it: the system wallpaper picker's preview is
-            // drawn over this window, and a plain black background made
-            // that preview come up black. SideEffect re-runs whenever
-            // `wallpaper` changes because it is read during composition.
-            val wp = wallpaper
-            window.setBackgroundDrawable(
-                if (wp != null) {
-                    android.graphics.drawable.BitmapDrawable(
-                        view.resources, wp
-                    )
-                } else {
-                    android.graphics.drawable.ColorDrawable(
-                        android.graphics.Color.BLACK
-                    )
-                }
-            )
-        } else {
-            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-            window.setBackgroundDrawable(
-                android.graphics.drawable.ColorDrawable(
-                    android.graphics.Color.TRANSPARENT
-                )
-            )
-        }
-    }
+    // The window itself is never touched at runtime: FLAG_SHOW_WALLPAPER
+    // and the transparent background are set once in onCreate. Toggling
+    // them when glass mode changed left the window opaque afterwards, so
+    // the system wallpaper stopped showing through even in non-glass
+    // mode. In glass mode the in-app backdrop layer (hazeSource) covers
+    // the whole screen opaquely instead, so nothing shows through.
 
     // ---- Widget hosting ----
     val widgets = remember { WidgetHostManager(context) }
