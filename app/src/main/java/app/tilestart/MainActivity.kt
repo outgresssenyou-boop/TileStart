@@ -105,6 +105,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
@@ -210,6 +213,24 @@ fun TileStartApp() {
                 IntentFilter(Intent.ACTION_WALLPAPER_CHANGED)
             )
             onDispose { context.unregisterReceiver(receiver) }
+        }
+    }
+    // Also re-fetch on every ON_RESUME while glass mode is on: the
+    // wallpaper may have been changed while this launcher was in the
+    // background (e.g. via Settings or a photo app) and the broadcast
+    // above does not always reach us.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, glassMode) {
+        if (!glassMode) {
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    wallpaperRev++
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
     }
     LaunchedEffect(glassMode, wallpaperRev) {
@@ -824,6 +845,7 @@ fun BackgroundDialog(
     onPick: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("背景") },
@@ -853,6 +875,14 @@ fun BackgroundDialog(
                         if (current == BG_WALLPAPER) "● 壁紙（システムの壁紙）"
                         else "○ 壁紙（システムの壁紙）"
                     )
+                }
+                TextButton(onClick = {
+                    val intent = Intent(Intent.ACTION_SET_WALLPAPER)
+                    context.startActivity(
+                        Intent.createChooser(intent, "壁紙を変更")
+                    )
+                }) {
+                    Text("壁紙を変更する")
                 }
             }
         },
