@@ -14,6 +14,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.view.WindowManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.widget.Toast
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
@@ -115,6 +116,7 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlin.math.atan2
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -147,38 +149,109 @@ private fun Drawable.toBitmap(sizePx: Int = 192): Bitmap {
 }
 
 /**
+ * Outcome of a wallpaper fetch: the bitmap (null on failure) plus a
+ * short status string shown in Settings, so a black glass backdrop can
+ * be diagnosed on the device itself ("OK (file) 1080x2400",
+ * "NG: drawable null", ...).
+ */
+private data class WallpaperFetch(val bitmap: Bitmap?, val status: String)
+
+/**
  * Current system wallpaper as a bitmap, center-cropped to the screen
  * size. Glass mode draws this inside the app as the backdrop the tiles
  * blur (Compose backdrop effects cannot see the wallpaper behind the
- * window). Null when the wallpaper cannot be obtained.
+ * window). Two stages: decode the wallpaper file directly, then fall
+ * back to drawing WallpaperManager's drawable.
  */
-private fun loadWallpaperBitmap(context: Context): Bitmap? = runCatching {
-    val drawable = WallpaperManager.getInstance(context).drawable
-        ?: return null
+private fun loadWallpaperBitmap(context: Context): WallpaperFetch {
+    val wm = WallpaperManager.getInstance(context)
     val dm = context.resources.displayMetrics
     val tw = dm.widthPixels
     val th = dm.heightPixels
-    if (tw <= 0 || th <= 0) return null
-    val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bmp)
-    val iw = drawable.intrinsicWidth
-    val ih = drawable.intrinsicHeight
-    if (iw < 1 || ih < 1) {
-        // No usable intrinsic size: solid-color and gradient wallpapers
-        // report -1 here, and scaling from a coerced 1x1 produced a
-        // garbage (black) bitmap. Stretch over the whole screen instead.
-        drawable.setBounds(0, 0, tw, th)
-    } else {
-        val scale = max(tw.toFloat() / iw, th.toFloat() / ih)
-        val sw = (iw * scale).roundToInt().coerceAtLeast(1)
-        val sh = (ih * scale).roundToInt().coerceAtLeast(1)
-        drawable.setBounds(
-            (tw - sw) / 2, (th - sh) / 2, (tw + sw) / 2, (th + sh) / 2
+    if (tw <= 0 || th <= 0) return WallpaperFetch(null, "NG: screen size 0")
+
+    // Stage 1: decode the wallpaper file itself, downscaled towards
+    // the screen size when it is much larger.
+    var fileError = "?"
+    val fromFile = try {
+        val pfd = wm.getWallpaperFile(WallpaperManager.FLAG_SYSTEM)
+        if (pfd == null) {
+            fileError = "file null"
+            null
+        } else {
+            pfd.use {
+                val full = BitmapFactory.decodeFileDescriptor(it.fileDescriptor)
+                if (full == null) {
+                    fileError = "decode null"
+                    null
+                } else if (full.width <= tw * 2 && full.height <= th * 2) {
+                    full
+                } else {
+                    val scale = min(
+                        tw.toFloat() / full.width,
+                        th.toFloat() / full.height
+                    ).coerceAtMost(1f)
+                    val scaled = Bitmap.createScaledBitmap(
+                        full,
+                        (full.width * scale).roundToInt().coerceAtLeast(1),
+                        (full.height * scale).roundToInt().coerceAtLeast(1),
+                        true
+                    )
+                    if (scaled !== full) full.recycle()
+                    scaled
+                }
+            }
+        }
+    } catch (e: Exception) {
+        fileError = "${e.javaClass.simpleName}: ${e.message}"
+        null
+    }
+    if (fromFile != null) {
+        return WallpaperFetch(
+            fromFile,
+            "OK (file) ${fromFile.width}x${fromFile.height}"
         )
     }
-    drawable.draw(canvas)
-    bmp
-}.getOrNull()
+
+    // Stage 2: draw the manager's drawable onto a screen-size bitmap.
+    val fromDrawable = try {
+        val drawable = wm.drawable
+            ?: return WallpaperFetch(
+                null,
+                "NG: drawable null (file: $fileError)"
+            )
+        val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val iw = drawable.intrinsicWidth
+        val ih = drawable.intrinsicHeight
+        if (iw < 1 || ih < 1) {
+            // No usable intrinsic size: solid-color and gradient
+            // wallpapers report -1 here, and scaling from a coerced
+            // 1x1 produced a garbage (black) bitmap. Stretch over the
+            // whole screen instead.
+            drawable.setBounds(0, 0, tw, th)
+        } else {
+            val scale = max(tw.toFloat() / iw, th.toFloat() / ih)
+            val sw = (iw * scale).roundToInt().coerceAtLeast(1)
+            val sh = (ih * scale).roundToInt().coerceAtLeast(1)
+            drawable.setBounds(
+                (tw - sw) / 2, (th - sh) / 2, (tw + sw) / 2, (th + sh) / 2
+            )
+        }
+        drawable.draw(canvas)
+        bmp
+    } catch (e: Exception) {
+        return WallpaperFetch(
+            null,
+            "NG: ${e.javaClass.simpleName}: ${e.message} (file: $fileError)"
+        )
+    }
+    return WallpaperFetch(
+        fromDrawable,
+        "OK (drawable) ${fromDrawable.width}x${fromDrawable.height}" +
+            " (file: $fileError)"
+    )
+}
 
 @Composable
 fun TileStartApp() {
@@ -205,6 +278,7 @@ fun TileStartApp() {
     // instead of showing the system wallpaper through the window.
     val hazeState = rememberHazeState()
     var wallpaper by remember { mutableStateOf<Bitmap?>(null) }
+    var wallpaperStatus by remember { mutableStateOf("未取得") }
     var wallpaperRev by remember { mutableStateOf(0) }
     DisposableEffect(glassMode) {
         if (!glassMode) {
@@ -243,16 +317,18 @@ fun TileStartApp() {
     LaunchedEffect(glassMode, wallpaperRev) {
         if (glassMode) {
             // Retry a few times on failure: right after a wallpaper
-            // change the fetch can briefly come back null. And never
+            // change the fetch can briefly come back empty. And never
             // overwrite a good bitmap with null — the backdrop would
-            // fall back to the near-black BgColors[0].
+            // lose the wallpaper it already has. Every attempt records
+            // its outcome in wallpaperStatus for the Settings screen.
             for (waitMs in longArrayOf(0L, 300L, 800L)) {
                 if (waitMs > 0) delay(waitMs)
-                val bmp = withContext(Dispatchers.Default) {
+                val fetch = withContext(Dispatchers.Default) {
                     loadWallpaperBitmap(context)
                 }
-                if (bmp != null) {
-                    wallpaper = bmp
+                wallpaperStatus = fetch.status
+                if (fetch.bitmap != null) {
+                    wallpaper = fetch.bitmap
                     break
                 }
             }
@@ -460,13 +536,10 @@ fun TileStartApp() {
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
                     )
-                } else {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(Color(BgColors[0]))
-                    )
                 }
+                // When the fetch failed (wp == null) draw nothing here:
+                // the window is transparent, so the real system
+                // wallpaper shows through instead of a black fill.
             }
         }
         HorizontalPager(
@@ -538,6 +611,7 @@ fun TileStartApp() {
                 glassMode = it
                 AppStore.saveGlass(context, it)
             },
+            wallpaperStatus = wallpaperStatus,
             onShowBackground = {
                 showSettings = false
                 showBgDialog = true
@@ -744,6 +818,7 @@ fun SettingsScreen(
     onTiltChange: (Boolean) -> Unit,
     glassMode: Boolean,
     onGlassChange: (Boolean) -> Unit,
+    wallpaperStatus: String,
     onShowBackground: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -829,6 +904,12 @@ fun SettingsScreen(
                 }
                 Switch(checked = glassMode, onCheckedChange = onGlassChange)
             }
+            Text(
+                "壁紙の取り込み：$wallpaperStatus",
+                color = Color.Gray,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 6.dp)
+            )
             Spacer(Modifier.height(20.dp))
             TextButton(onClick = onShowBackground) {
                 Text(
