@@ -3,6 +3,7 @@ package app.tilestart
 import android.app.Activity
 import android.app.WallpaperManager
 import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -376,12 +377,18 @@ fun TileStartApp() {
     fun finishAddWidget(id: Int) {
         // Prefer the live provider info; fall back to the package captured
         // at pick time so the tile is never dropped silently.
-        val pkg = widgets.info(id)?.provider?.packageName ?: pendingWidgetPkg
+        val info = widgets.info(id)
+        val pkg = info?.provider?.packageName ?: pendingWidgetPkg
         if (pkg != null) {
-            val (fc, fr) = tiles.firstFit(TileSize.WIDE)
+            // Start from the size the provider declares for itself.
+            // firstFit scans rows downward without bound, so a spot is
+            // always found eventually and the add is never dropped for
+            // lack of room; the declared size is what gets placed.
+            val chosen = initialWidgetSize(info)
+            val (fc, fr) = tiles.firstFit(chosen)
             tiles += TileItem(
                 pkg = pkg,
-                size = TileSize.WIDE,
+                size = chosen,
                 colorIndex = 0,
                 widgetId = id,
                 col = fc,
@@ -1897,6 +1904,38 @@ fun AppListScreen(
     }
 }
 
+/**
+ * Initial tile size for a freshly added widget, from what its provider
+ * declares. Prefers the API 31+ target cell size; falls back to the
+ * declared minimum dp size converted at roughly 64dp per grid cell.
+ * Unknown declarations keep the historical default of WIDE.
+ */
+fun initialWidgetSize(info: AppWidgetProviderInfo?): TileSize {
+    if (info == null) return TileSize.WIDE
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val cellsWide = info.targetCellWidth
+        val cellsTall = info.targetCellHeight
+        if (cellsWide > 0) {
+            return when {
+                cellsTall >= 3 || cellsWide >= 4 -> TileSize.WIDE
+                cellsWide >= 2 -> TileSize.MEDIUM
+                else -> TileSize.SMALL
+            }
+        }
+    }
+    if (info.minWidth > 0) {
+        val cellsWide = (info.minWidth + 32) / 64
+        val cellsTall = if (info.minHeight > 0) (info.minHeight + 32) / 64 else 0
+        return when {
+            cellsTall >= 3 || cellsWide >= 4 -> TileSize.WIDE
+            cellsWide >= 2 -> TileSize.MEDIUM
+            cellsWide == 1 -> TileSize.SMALL
+            else -> TileSize.WIDE
+        }
+    }
+    return TileSize.WIDE
+}
+
 @Composable
 fun TileMenuDialog(
     tile: TileItem,
@@ -1916,8 +1955,12 @@ fun TileMenuDialog(
         title = { Text("タイル設定（現在：$sizeLabel）") },
         text = {
             Column {
+                // Resizing applies to widget tiles too: the tile's cell
+                // span changes and the widget view is re-measured with
+                // the new dimensions (updateAppWidgetSize). Only the
+                // color palette stays app-tile-only.
+                TextButton(onClick = onResize) { Text("サイズを変更する") }
                 if (!isWidget) {
-                    TextButton(onClick = onResize) { Text("サイズを変更する") }
                     Text("色", fontSize = 13.sp, color = Color.Gray)
                     TilePalette.chunked(4).forEach { rowColors ->
                         Row {
