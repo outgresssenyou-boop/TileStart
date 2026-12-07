@@ -10,12 +10,14 @@ import org.json.JSONObject
 enum class TileSize(val colSpan: Int, val rowSpan: Int) {
     SMALL(1, 1),
     MEDIUM(2, 2),
-    WIDE(4, 2);
+    WIDE(4, 2),
+    FULL(6, 2);
 
     fun next(): TileSize = when (this) {
         SMALL -> MEDIUM
         MEDIUM -> WIDE
-        WIDE -> SMALL
+        WIDE -> FULL
+        FULL -> SMALL
     }
 }
 

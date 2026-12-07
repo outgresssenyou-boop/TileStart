@@ -1965,6 +1965,7 @@ fun initialWidgetSize(info: AppWidgetProviderInfo?): TileSize {
         val cellsTall = info.targetCellHeight
         if (cellsWide > 0) {
             return when {
+                cellsWide >= 6 -> TileSize.FULL
                 cellsTall >= 3 || cellsWide >= 4 -> TileSize.WIDE
                 cellsWide >= 2 -> TileSize.MEDIUM
                 else -> TileSize.SMALL
@@ -1975,6 +1976,7 @@ fun initialWidgetSize(info: AppWidgetProviderInfo?): TileSize {
         val cellsWide = (info.minWidth + 32) / 64
         val cellsTall = if (info.minHeight > 0) (info.minHeight + 32) / 64 else 0
         return when {
+            cellsWide >= 6 -> TileSize.FULL
             cellsTall >= 3 || cellsWide >= 4 -> TileSize.WIDE
             cellsWide >= 2 -> TileSize.MEDIUM
             cellsWide == 1 -> TileSize.SMALL
@@ -1997,6 +1999,7 @@ fun TileMenuDialog(
         TileSize.SMALL -> "小"
         TileSize.MEDIUM -> "中"
         TileSize.WIDE -> "ワイド"
+        TileSize.FULL -> "特大"
     }
     AlertDialog(
         onDismissRequest = onDismiss,
