@@ -11,13 +11,17 @@ enum class TileSize(val colSpan: Int, val rowSpan: Int) {
     SMALL(1, 1),
     MEDIUM(2, 2),
     WIDE(4, 2),
-    FULL(6, 2);
+    FULL(6, 2),
+    TALL_S(1, 2),
+    TALL_M(2, 3);
 
     fun next(): TileSize = when (this) {
         SMALL -> MEDIUM
         MEDIUM -> WIDE
         WIDE -> FULL
-        FULL -> SMALL
+        FULL -> TALL_S
+        TALL_S -> TALL_M
+        TALL_M -> SMALL
     }
 }
 

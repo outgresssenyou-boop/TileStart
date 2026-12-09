@@ -703,11 +703,11 @@ fun TileStartApp() {
                 tile = tile,
                 isWidget = tile.widgetId >= 0,
                 onDismiss = { menuTileKey = null },
-                onResize = {
+                onResize = { newSize ->
                     val index = tiles.indexOfFirst { it.key == key }
                     if (index >= 0) {
                         val current = tiles[index]
-                        val resized = current.copy(size = current.size.next())
+                        val resized = current.copy(size = newSize)
                         val fitsHere = resized.col + resized.size.colSpan <= 6 &&
                             tiles.isAreaFree(
                                 resized.col, resized.row, resized.size,
@@ -1966,6 +1966,8 @@ fun initialWidgetSize(info: AppWidgetProviderInfo?): TileSize {
         if (cellsWide > 0) {
             return when {
                 cellsWide >= 6 -> TileSize.FULL
+                cellsWide == 2 && cellsTall >= 3 -> TileSize.TALL_M
+                cellsWide == 1 && cellsTall >= 2 -> TileSize.TALL_S
                 cellsTall >= 3 || cellsWide >= 4 -> TileSize.WIDE
                 cellsWide >= 2 -> TileSize.MEDIUM
                 else -> TileSize.SMALL
@@ -1977,6 +1979,8 @@ fun initialWidgetSize(info: AppWidgetProviderInfo?): TileSize {
         val cellsTall = if (info.minHeight > 0) (info.minHeight + 32) / 64 else 0
         return when {
             cellsWide >= 6 -> TileSize.FULL
+            cellsWide == 2 && cellsTall >= 3 -> TileSize.TALL_M
+            cellsWide == 1 && cellsTall >= 2 -> TileSize.TALL_S
             cellsTall >= 3 || cellsWide >= 4 -> TileSize.WIDE
             cellsWide >= 2 -> TileSize.MEDIUM
             cellsWide == 1 -> TileSize.SMALL
@@ -1986,21 +1990,25 @@ fun initialWidgetSize(info: AppWidgetProviderInfo?): TileSize {
     return TileSize.WIDE
 }
 
+fun tileSizeLabel(size: TileSize): String = when (size) {
+    TileSize.SMALL -> "小"
+    TileSize.MEDIUM -> "中"
+    TileSize.WIDE -> "ワイド"
+    TileSize.FULL -> "特大"
+    TileSize.TALL_S -> "縦小"
+    TileSize.TALL_M -> "縦長"
+}
+
 @Composable
 fun TileMenuDialog(
     tile: TileItem,
     isWidget: Boolean,
     onDismiss: () -> Unit,
-    onResize: () -> Unit,
+    onResize: (TileSize) -> Unit,
     onRecolor: (Int) -> Unit,
     onUnpin: () -> Unit
 ) {
-    val sizeLabel = when (tile.size) {
-        TileSize.SMALL -> "小"
-        TileSize.MEDIUM -> "中"
-        TileSize.WIDE -> "ワイド"
-        TileSize.FULL -> "特大"
-    }
+    val sizeLabel = tileSizeLabel(tile.size)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("タイル設定（現在：$sizeLabel）") },
@@ -2010,7 +2018,24 @@ fun TileMenuDialog(
                 // span changes and the widget view is re-measured with
                 // the new dimensions (updateAppWidgetSize). Only the
                 // color palette stays app-tile-only.
-                TextButton(onClick = onResize) { Text("サイズを変更する") }
+                // Sizes are picked directly (no cycling): the current
+                // size is marked with a bullet.
+                Text("サイズ", fontSize = 13.sp, color = Color.Gray)
+                TileSize.entries.chunked(3).forEach { rowSizes ->
+                    Row {
+                        for (s in rowSizes) {
+                            TextButton(onClick = { onResize(s) }) {
+                                Text(
+                                    if (s == tile.size) {
+                                        "● " + tileSizeLabel(s)
+                                    } else {
+                                        tileSizeLabel(s)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
                 if (!isWidget) {
                     Text("色", fontSize = 13.sp, color = Color.Gray)
                     TilePalette.chunked(4).forEach { rowColors ->
