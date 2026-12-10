@@ -1464,7 +1464,11 @@ fun StartScreen(
                                     FrostLayer(
                                         tile = tile,
                                         hazeState = hazeState,
-                                        modifier = Modifier.fillMaxSize()
+                                        modifier = Modifier.fillMaxSize(),
+                                        flipProgress = flip.value,
+                                        effect = launchEffect,
+                                        isFlipTarget = tile.key == flipKey,
+                                        index = index
                                     )
                                 } else {
                                     // Fake thickness: a darkened silhouette
@@ -1725,14 +1729,23 @@ fun StartScreen(
  * the haze blur sat inside the rotating layer, the backdrop sampling
  * shifted with every rotation step (seen as flickering dark bands),
  * and the fake-thickness silhouette showed through the translucent
- * frost. The frost now stays perfectly still; only the icon and label
- * (inside TileView) ride the tilt and the flip.
+ * frost. The frost therefore never rides the tilt; only the icon and
+ * label (inside TileView) do. The one exception is the launch effect:
+ * the plate applies the same [launchEffectLayer] transform as the
+ * face, so when an effect runs, plate and face move together instead
+ * of the face animating over a frozen plate. At flipProgress = 0 that
+ * transform is the identity, so the tilt-time behaviour (backdrop
+ * sampling and shadow pinned in place) is unchanged.
  */
 @Composable
 fun FrostLayer(
     tile: TileItem,
     hazeState: HazeState,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    flipProgress: Float = 0f,
+    effect: Int = EFFECT_TURNSTILE,
+    isFlipTarget: Boolean = false,
+    index: Int = 0
 ) {
     val bg = Color(TilePalette[tile.colorIndex % TilePalette.size])
     val blurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -1750,13 +1763,22 @@ fun FrostLayer(
             noiseFactor(0.08f)
         }
     }
+    // Same per-tile stagger TileView computes, so the plate's launch
+    // effect stays in lockstep with the face's.
+    val delayFrac = ((index % 6) * 0.05f + (index / 6) * 0.02f).coerceAtMost(0.5f)
+    val cascadeP = ((flipProgress - delayFrac) / 0.5f).coerceIn(0f, 1f)
     Box(
         modifier
+            // Launch effect, applied to the whole plate (shadow, blur
+            // and frame included) so it moves with the TileView face.
+            // Identity while flipProgress = 0, which keeps the tilt
+            // behaviour below untouched.
+            .launchEffectLayer(effect, flipProgress, cascadeP, isFlipTarget)
             // Static drop shadow: glass tiles have no fake-thickness
             // silhouette behind them (see StartScreen), so without a
             // shadow the frost plate floats and only the icon seems
-            // to drift with the tilt. This layer never rotates, so
-            // the shadow stays put and grounds the tile.
+            // to drift with the tilt. This layer never rotates with
+            // the tilt, so the shadow stays put and grounds the tile.
             .shadow(
                 elevation = 6.dp,
                 shape = RoundedCornerShape(6.dp)
@@ -1791,6 +1813,43 @@ fun FrostLayer(
                     )
                 )
         )
+    }
+}
+
+/**
+ * Launch-effect transform shared by the tile face (TileView) and, in
+ * glass mode, the frost plate behind it (FrostLayer), so both layers
+ * animate as one. [cascadeP] is the caller's per-tile staggered
+ * progress; EFFECT_SINGLE ignores it and flips only the tapped tile
+ * with the raw [flipProgress]. At flipProgress = 0 every branch is
+ * the identity transform.
+ */
+fun Modifier.launchEffectLayer(
+    effect: Int,
+    flipProgress: Float,
+    cascadeP: Float,
+    isFlipTarget: Boolean
+): Modifier = graphicsLayer {
+    when (effect) {
+        EFFECT_SINGLE -> if (isFlipTarget) {
+            rotationY = flipProgress * 90f
+            cameraDistance = 14f * density
+        }
+        EFFECT_FADE -> {
+            scaleX = 1f - cascadeP * 0.15f
+            scaleY = 1f - cascadeP * 0.15f
+            alpha = 1f - cascadeP
+        }
+        EFFECT_SLIDE -> {
+            translationX = -cascadeP * (size.width + 32f)
+            alpha = 1f - cascadeP * 0.4f
+        }
+        else -> {
+            // EFFECT_TURNSTILE: the original cascade flip.
+            rotationY = cascadeP * 90f
+            cameraDistance = 14f * density
+            alpha = 1f - cascadeP * 0.35f
+        }
     }
 }
 
@@ -1836,29 +1895,7 @@ fun TileView(
     val cascadeP = ((flipProgress - delayFrac) / 0.5f).coerceIn(0f, 1f)
     Box(
         modifier
-            .graphicsLayer {
-                when (effect) {
-                    EFFECT_SINGLE -> if (isFlipTarget) {
-                        rotationY = flipProgress * 90f
-                        cameraDistance = 14f * density
-                    }
-                    EFFECT_FADE -> {
-                        scaleX = 1f - cascadeP * 0.15f
-                        scaleY = 1f - cascadeP * 0.15f
-                        alpha = 1f - cascadeP
-                    }
-                    EFFECT_SLIDE -> {
-                        translationX = -cascadeP * (size.width + 32f)
-                        alpha = 1f - cascadeP * 0.4f
-                    }
-                    else -> {
-                        // EFFECT_TURNSTILE: the original cascade flip.
-                        rotationY = cascadeP * 90f
-                        cameraDistance = 14f * density
-                        alpha = 1f - cascadeP * 0.35f
-                    }
-                }
-            }
+            .launchEffectLayer(effect, flipProgress, cascadeP, isFlipTarget)
             .then(
                 when {
                     // External frost: the caller draws FrostLayer behind
