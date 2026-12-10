@@ -96,6 +96,21 @@ val BgColors: List<Int> = listOf(
 // BgColors, and BG_WALLPAPER is the sentinel one past the last color.
 const val BG_WALLPAPER = 9
 
+/** Launch-effect choices (SettingsScreen); index into [LaunchEffectLabels]. */
+const val EFFECT_TURNSTILE = 0
+const val EFFECT_SINGLE = 1
+const val EFFECT_FADE = 2
+const val EFFECT_SLIDE = 3
+const val EFFECT_NONE = 4
+
+val LaunchEffectLabels = listOf(
+    "ターンイル",
+    "シングルフリップ",
+    "フェード＆ズーム",
+    "スライド",
+    "なし"
+)
+
 val TilePalette: List<Int> = listOf(
     0xFF0050EF.toInt(), // cobalt
     0xFF1BA1E2.toInt(), // cyan
@@ -221,6 +236,15 @@ object AppStore {
     fun saveGlass(context: Context, value: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean("glass_on", value).apply()
+    }
+
+    fun loadEffect(context: Context): Int =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getInt("launch_effect", 0)
+
+    fun saveEffect(context: Context, value: Int) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putInt("launch_effect", value).apply()
     }
 
     private fun defaultTiles(apps: List<AppInfo>): List<TileItem> {

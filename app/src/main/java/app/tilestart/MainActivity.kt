@@ -83,6 +83,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -123,6 +124,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -295,6 +297,7 @@ fun TileStartApp() {
     var tiltEnabled by remember { mutableStateOf(AppStore.loadTilt(context)) }
     var showSettings by remember { mutableStateOf(false) }
     var glassMode by remember { mutableStateOf(AppStore.loadGlass(context)) }
+    var launchEffect by remember { mutableStateOf(AppStore.loadEffect(context)) }
 
     // Back closes the app list before anything else.
     BackHandler(enabled = showAppList) { showAppList = false }
@@ -651,6 +654,7 @@ fun TileStartApp() {
                 locked = lockTiles,
                 tiltEnabled = tiltEnabled,
                 glassMode = glassMode,
+                launchEffect = launchEffect,
                 hazeState = hazeState,
                 onShowSettings = {
                     showAppList = false
@@ -682,6 +686,11 @@ fun TileStartApp() {
             onGlassChange = {
                 glassMode = it
                 AppStore.saveGlass(context, it)
+            },
+            launchEffect = launchEffect,
+            onEffectChange = {
+                launchEffect = it
+                AppStore.saveEffect(context, it)
             },
             wallpaperStatus = wallpaperStatus,
             onShowBackground = {
@@ -901,6 +910,8 @@ fun SettingsScreen(
     onTiltChange: (Boolean) -> Unit,
     glassMode: Boolean,
     onGlassChange: (Boolean) -> Unit,
+    launchEffect: Int,
+    onEffectChange: (Int) -> Unit,
     wallpaperStatus: String,
     onShowBackground: () -> Unit,
     onClose: () -> Unit
@@ -994,6 +1005,26 @@ fun SettingsScreen(
                 modifier = Modifier.padding(top = 6.dp)
             )
             Spacer(Modifier.height(20.dp))
+            Text(
+                "起動エフェクト",
+                color = Color.White,
+                fontSize = 16.sp
+            )
+            Text(
+                "タイルをタップしたときの演出と起動タイミング",
+                color = Color.Gray,
+                fontSize = 12.sp
+            )
+            LaunchEffectLabels.forEachIndexed { index, label ->
+                TextButton(onClick = { onEffectChange(index) }) {
+                    Text(
+                        (if (index == launchEffect) "● " else "○ ") + label,
+                        color = Color.White,
+                        fontSize = 16.sp
+                    )
+                }
+            }
+            Spacer(Modifier.height(20.dp))
             TextButton(onClick = onShowBackground) {
                 Text(
                     "背景を選ぶ（色・壁紙）",
@@ -1084,27 +1115,45 @@ fun StartScreen(
     locked: Boolean,
     tiltEnabled: Boolean,
     glassMode: Boolean,
+    launchEffect: Int,
     hazeState: HazeState,
     onShowSettings: () -> Unit
 ) {
-    // Windows Phone "turnstile" exit animation: on tap, tiles flip away
-    // in a left-to-right cascade, then the app launches.
+    // Launch effect: on tap, tiles animate away (style depends on
+    // launchEffect) and the app launches partway through the animation
+    // instead of after it, so the tap feels responsive.
     val flip = remember { Animatable(0f) }
     val flipScope = rememberCoroutineScope()
     var flipping by remember { mutableStateOf(false) }
+    var flipKey by remember { mutableStateOf<String?>(null) }
 
     fun onTileTap(tile: TileItem) {
+        if (launchEffect == EFFECT_NONE) {
+            onTileClick(tile)
+            return
+        }
         if (flipping) return
         flipping = true
+        flipKey = tile.key
+        val (totalMs, launchAt) = when (launchEffect) {
+            EFFECT_SINGLE -> 260 to 0.7f
+            EFFECT_FADE -> 320 to 0.5f
+            EFFECT_SLIDE -> 360 to 0.5f
+            else -> 550 to 0.5f // EFFECT_TURNSTILE
+        }
         flipScope.launch {
+            launch {
+                snapshotFlow { flip.value }.first { it >= launchAt }
+                onTileClick(tile)
+            }
             flip.animateTo(
                 1f,
-                tween(durationMillis = 550, easing = FastOutSlowInEasing)
+                tween(durationMillis = totalMs, easing = FastOutSlowInEasing)
             )
-            onTileClick(tile)
             delay(350)
             flip.snapTo(0f)
             flipping = false
+            flipKey = null
         }
     }
 
@@ -1596,6 +1645,8 @@ fun StartScreen(
                                                 app = app,
                                                 index = index,
                                                 flipProgress = flip.value,
+                                                effect = launchEffect,
+                                                isFlipTarget = tile.key == flipKey,
                                                 onClick = {
                                                     // In edit mode a tap opens
                                                     // the menu (same as widget
@@ -1749,6 +1800,8 @@ fun TileView(
     app: AppInfo,
     index: Int,
     flipProgress: Float,
+    effect: Int = EFFECT_TURNSTILE,
+    isFlipTarget: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     tiltXState: State<Float>? = null,
@@ -1780,13 +1833,31 @@ fun TileView(
     }
     // Per-tile stagger: columns sweep first, rows follow slightly.
     val delayFrac = ((index % 6) * 0.05f + (index / 6) * 0.02f).coerceAtMost(0.5f)
-    val p = ((flipProgress - delayFrac) / 0.5f).coerceIn(0f, 1f)
+    val cascadeP = ((flipProgress - delayFrac) / 0.5f).coerceIn(0f, 1f)
     Box(
         modifier
             .graphicsLayer {
-                rotationY = p * 90f
-                cameraDistance = 14f * density
-                alpha = 1f - p * 0.35f
+                when (effect) {
+                    EFFECT_SINGLE -> if (isFlipTarget) {
+                        rotationY = flipProgress * 90f
+                        cameraDistance = 14f * density
+                    }
+                    EFFECT_FADE -> {
+                        scaleX = 1f - cascadeP * 0.15f
+                        scaleY = 1f - cascadeP * 0.15f
+                        alpha = 1f - cascadeP
+                    }
+                    EFFECT_SLIDE -> {
+                        translationX = -cascadeP * (size.width + 32f)
+                        alpha = 1f - cascadeP * 0.4f
+                    }
+                    else -> {
+                        // EFFECT_TURNSTILE: the original cascade flip.
+                        rotationY = cascadeP * 90f
+                        cameraDistance = 14f * density
+                        alpha = 1f - cascadeP * 0.35f
+                    }
+                }
             }
             .then(
                 when {
