@@ -127,6 +127,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -1387,6 +1388,37 @@ fun StartScreen(
     val flipScope = rememberCoroutineScope()
     var flipping by remember { mutableStateOf(false) }
     var flipKey by remember { mutableStateOf<String?>(null) }
+    var flipJob by remember { mutableStateOf<Job?>(null) }
+    // Bumped on every ON_RESUME to recreate the frost plates (see
+    // the key() around FrostLayer below), forcing Haze to recapture
+    // its backdrop instead of reusing the pre-transition capture.
+    var frostEpoch by remember { mutableStateOf(0) }
+
+    // The app launches partway through the effect, so the activity
+    // stops with flip mid-animation (or the animation finishes in
+    // the background and snaps back unseen). Either way, on return
+    // the frost plates can keep a stale backdrop capture from the
+    // translated/rotated position, seen as vertical streaks that
+    // never repaint. Reset the effect as soon as we stop, and on
+    // resume reset again plus force a frost recapture. This covers
+    // every effect style, since they all share the flip progress.
+    val flipLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(flipLifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP ||
+                event == Lifecycle.Event.ON_RESUME
+            ) {
+                flipJob?.cancel()
+                flipJob = null
+                flipping = false
+                flipKey = null
+                flipScope.launch { flip.snapTo(0f) }
+                if (event == Lifecycle.Event.ON_RESUME) frostEpoch++
+            }
+        }
+        flipLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { flipLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     fun onTileTap(tile: TileItem) {
         // Display-only custom tile (no tap= package): do nothing.
@@ -1410,7 +1442,7 @@ fun StartScreen(
             EFFECT_SLIDE -> 360 to 0.5f
             else -> 550 to 0.5f // EFFECT_TURNSTILE
         }
-        flipScope.launch {
+        flipJob = flipScope.launch {
             launch {
                 snapshotFlow { flip.value }.first { it >= launchAt }
                 onTileClick(tile)
@@ -1730,15 +1762,22 @@ fun StartScreen(
                                     // layer, outside the rotating face below,
                                     // so backdrop sampling never shifts with
                                     // the tilt.
-                                    FrostLayer(
-                                        tile = tile,
-                                        hazeState = hazeState,
-                                        modifier = Modifier.fillMaxSize(),
-                                        flipProgress = flip.value,
-                                        effect = launchEffect,
-                                        isFlipTarget = tile.key == flipKey,
-                                        index = index
-                                    )
+                                    // Keyed by frostEpoch so returning
+                                    // from another app recreates the
+                                    // plate and Haze recaptures the
+                                    // backdrop (stale captures left
+                                    // vertical streaks after a slide).
+                                    key(frostEpoch) {
+                                        FrostLayer(
+                                            tile = tile,
+                                            hazeState = hazeState,
+                                            modifier = Modifier.fillMaxSize(),
+                                            flipProgress = flip.value,
+                                            effect = launchEffect,
+                                            isFlipTarget = tile.key == flipKey,
+                                            index = index
+                                        )
+                                    }
                                 } else {
                                     // Fake thickness: a darkened silhouette
                                     // of the tile peeking out on the side the
