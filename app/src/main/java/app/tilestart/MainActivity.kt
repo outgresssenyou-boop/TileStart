@@ -20,7 +20,11 @@ import android.widget.Toast
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.os.BatteryManager
 import android.os.Bundle
+import android.os.FileObserver
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -127,6 +131,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -373,9 +379,56 @@ fun TileStartApp() {
 
     // ---- Widget hosting ----
     val widgets = remember { WidgetHostManager(context) }
-    DisposableEffect(Unit) {
-        widgets.start()
-        onDispose { widgets.stop() }
+    // Follow the documented AppWidgetHost lifecycle: startListening
+    // in onStart, stopListening in onStop. Updates sent while stopped
+    // are held by the system and replayed on the next start, so
+    // returning home always re-syncs widget views. Starting once and
+    // never stopping left stale views on stock devices (Duolingo on
+    // Pixel 10a, Google Photos) until a force-stop recreated them.
+    DisposableEffect(lifecycleOwner, widgets) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> widgets.start()
+                Lifecycle.Event.ON_STOP -> widgets.stop()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            widgets.stop()
+        }
+    }
+
+    // ---- Custom tiles (.tile definition files) ----
+    var customDefs by remember {
+        CustomTiles.ensureSamples(context)
+        mutableStateOf(CustomTiles.loadDefs(context))
+    }
+    // Reload on resume (files may have been edited while away) and
+    // watch the directory so saving a .tile file reflects at once.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                customDefs = CustomTiles.loadDefs(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        val handler = Handler(Looper.getMainLooper())
+        val fileObserver = object : FileObserver(
+            CustomTiles.dir(context),
+            CLOSE_WRITE or CREATE or DELETE or MOVED_FROM or MOVED_TO
+        ) {
+            override fun onEvent(event: Int, path: String?) {
+                if (path != null && !path.endsWith(".tile")) return
+                handler.post { customDefs = CustomTiles.loadDefs(context) }
+            }
+        }
+        fileObserver.startWatching()
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            fileObserver.stopWatching()
+        }
     }
     var pendingWidgetId by remember { mutableStateOf(-1) }
     var pendingWidgetPkg by remember { mutableStateOf<String?>(null) }
@@ -616,7 +669,15 @@ fun TileStartApp() {
                 tiles = tiles,
                 appsByPkg = appsByPkg,
                 widgets = widgets,
-                onTileClick = { launch(it.pkg) },
+                customDefs = customDefs,
+                onTileClick = { tile ->
+                    if (tile.kind == TileKind.CUSTOM) {
+                        val tap = customDefs[tile.pkg]?.tapPkg.orEmpty()
+                        if (tap.isNotEmpty()) launch(tap)
+                    } else {
+                        launch(tile.pkg)
+                    }
+                },
                 onTileLongClick = { menuTileKey = it.key },
                 onToggleApps = { showAppList = !showAppList },
                 showAppList = showAppList,
@@ -624,6 +685,29 @@ fun TileStartApp() {
                 appListContent = {
                     AppListScreen(
                         apps = apps,
+                        customDefs = customDefs.values.toList(),
+                        pinnedCustom = tiles
+                            .filter { it.kind == TileKind.CUSTOM }
+                            .map { it.pkg }.toSet(),
+                        onPinCustom = { def ->
+                            if (tiles.none {
+                                    it.kind == TileKind.CUSTOM &&
+                                        it.pkg == def.fileName
+                                }
+                            ) {
+                                val (fc, fr) = tiles.firstFit(def.size)
+                                tiles += TileItem(
+                                    pkg = def.fileName,
+                                    size = def.size,
+                                    colorIndex = def.colorIndex,
+                                    col = fc,
+                                    row = fr,
+                                    kind = TileKind.CUSTOM
+                                )
+                                persist()
+                            }
+                            showAppList = false
+                        },
                         backgroundColor = if (bgChoice == BG_WALLPAPER) {
                             Color(0xFF101418)
                         } else {
@@ -1101,6 +1185,7 @@ fun StartScreen(
     tiles: List<TileItem>,
     appsByPkg: Map<String, AppInfo>,
     widgets: WidgetHostManager,
+    customDefs: Map<String, CustomTileDef> = emptyMap(),
     onTileClick: (TileItem) -> Unit,
     onTileLongClick: (TileItem) -> Unit,
     onToggleApps: () -> Unit,
@@ -1598,6 +1683,68 @@ fun StartScreen(
                                             }
                                         }
                                     }
+                                } else if (tile.kind == TileKind.CUSTOM) {
+                                    // Custom (.tile) tile: same gestures
+                                    // as an app tile, text content inside
+                                    // the existing tile surface.
+                                    val gestureMod = if (editMode) {
+                                        Modifier.pointerInput(
+                                            tile.key, editMode
+                                        ) {
+                                            detectDragGesturesAfterLongPress(
+                                                onDragStart = {
+                                                    beginDrag(tile.key)
+                                                },
+                                                onDrag = { change, amount ->
+                                                    change.consume()
+                                                    dragBy(amount)
+                                                },
+                                                onDragEnd = {
+                                                    endDrag(
+                                                        tile.key,
+                                                        allowMenu = true
+                                                    )
+                                                },
+                                                onDragCancel = { cancelDrag() }
+                                            )
+                                        }
+                                    } else {
+                                        Modifier.pointerInput(
+                                            tile.key, editMode
+                                        ) {
+                                            detectTapGestures(
+                                                onLongPress = {
+                                                    onTileLongClick(tile)
+                                                }
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .then(gestureMod)
+                                    ) {
+                                        CustomTileView(
+                                            tile = tile,
+                                            def = customDefs[tile.pkg],
+                                            index = index,
+                                            flipProgress = flip.value,
+                                            effect = launchEffect,
+                                            isFlipTarget = tile.key == flipKey,
+                                            onClick = {
+                                                if (editMode) {
+                                                    onTileLongClick(tile)
+                                                } else {
+                                                    onTileTap(tile)
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxSize(),
+                                            tiltXState = tiltXState,
+                                            tiltYState = tiltYState,
+                                            glassMode = glassMode,
+                                            externalFrost = glassMode
+                                        )
+                                    }
                                 } else {
                                     val app = appsByPkg[tile.pkg]
                                     if (app != null) {
@@ -2000,7 +2147,10 @@ fun AppListScreen(
     pinned: Set<String>,
     onAppClick: (AppInfo) -> Unit,
     onPin: (AppInfo) -> Unit,
-    bottomPadding: Dp = 0.dp
+    bottomPadding: Dp = 0.dp,
+    customDefs: List<CustomTileDef> = emptyList(),
+    pinnedCustom: Set<String> = emptySet(),
+    onPinCustom: (CustomTileDef) -> Unit = {}
 ) {
     LazyColumn(
         Modifier
@@ -2028,6 +2178,88 @@ fun AppListScreen(
                 fontSize = 12.sp,
                 modifier = Modifier.padding(start = 16.dp, bottom = 8.dp)
             )
+        }
+        if (customDefs.isNotEmpty()) {
+            item {
+                Text(
+                    "自作タイル",
+                    color = Color.White,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Light,
+                    modifier = Modifier.padding(
+                        start = 16.dp, top = 12.dp, bottom = 4.dp
+                    )
+                )
+                Text(
+                    "タップでスタートに配置（.tileファイルで定義）",
+                    color = Color.Gray,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 16.dp, bottom = 8.dp)
+                )
+            }
+            items(customDefs) { def ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { onPinCustom(def) }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                Color(
+                                    TilePalette[
+                                        def.colorIndex % TilePalette.size
+                                    ]
+                                )
+                            )
+                    ) {
+                        Text(
+                            when (def.type) {
+                                "clock" -> "時"
+                                "battery" -> "電"
+                                else -> "文"
+                            },
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                    }
+                    Spacer(Modifier.size(14.dp))
+                    Column {
+                        Text(
+                            def.title.ifEmpty { def.fileName },
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            if (def.fileName in pinnedCustom) {
+                                def.fileName + "（配置済み）"
+                            } else {
+                                def.fileName
+                            },
+                            color = Color.Gray,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+            item {
+                Text(
+                    "すべてのアプリ",
+                    color = Color.White,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Light,
+                    modifier = Modifier.padding(
+                        start = 16.dp, top = 16.dp, bottom = 8.dp
+                    )
+                )
+            }
         }
         items(apps) { app ->
             val iconBitmap = remember(app.pkg) { app.icon.toBitmap(128).asImageBitmap() }
@@ -2180,4 +2412,191 @@ fun TileMenuDialog(
             TextButton(onClick = onDismiss) { Text("閉じる") }
         }
     )
+}
+
+/**
+ * Content of a custom (.tile) tile inside the existing tile surface:
+ * same launch effect, frost/background and parallax as [TileView],
+ * with text content instead of an app icon. A missing definition
+ * file shows "定義なし" and the tile is kept (never auto-deleted).
+ */
+@Composable
+fun CustomTileView(
+    tile: TileItem,
+    def: CustomTileDef?,
+    index: Int,
+    flipProgress: Float,
+    effect: Int = EFFECT_TURNSTILE,
+    isFlipTarget: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tiltXState: State<Float>? = null,
+    tiltYState: State<Float>? = null,
+    glassMode: Boolean = false,
+    externalFrost: Boolean = false
+) {
+    val bg = Color(TilePalette[tile.colorIndex % TilePalette.size])
+    val delayFrac = ((index % 6) * 0.05f + (index / 6) * 0.02f).coerceAtMost(0.5f)
+    val cascadeP = ((flipProgress - delayFrac) / 0.5f).coerceIn(0f, 1f)
+    Box(
+        modifier
+            .launchEffectLayer(effect, flipProgress, cascadeP, isFlipTarget)
+            .then(
+                if (externalFrost) Modifier else Modifier.background(bg)
+            )
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .offset {
+                    if (tiltXState == null || tiltYState == null) {
+                        IntOffset.Zero
+                    } else {
+                        IntOffset(
+                            (tiltYState.value * 0.45f).dp.roundToPx(),
+                            (-tiltXState.value * 0.45f).dp.roundToPx()
+                        )
+                    }
+                }
+                .padding(8.dp)
+        ) {
+            when {
+                def == null -> {
+                    Text(
+                        "定義なし",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                    Text(
+                        tile.pkg,
+                        color = Color.White.copy(alpha = 0.7f),
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.BottomStart)
+                    )
+                }
+                def.type == "clock" -> CustomClockContent(def)
+                def.type == "battery" -> CustomBatteryContent(def)
+                else -> {
+                    Column(Modifier.fillMaxSize()) {
+                        if (def.title.isNotEmpty()) {
+                            Text(
+                                def.title,
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.size(4.dp))
+                        }
+                        Text(
+                            def.body,
+                            color = Color.White,
+                            fontSize = if (tile.size == TileSize.SMALL) {
+                                12.sp
+                            } else {
+                                15.sp
+                            },
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomClockContent(def: CustomTileDef) {
+    var now by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = LocalDateTime.now()
+            // Sleep to just past the next minute boundary.
+            delay((60 - now.second) * 1000L + 50L)
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (def.title.isNotEmpty()) {
+            Text(
+                def.title,
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        Text(
+            now.format(DateTimeFormatter.ofPattern("HH:mm")),
+            color = Color.White,
+            fontSize = 34.sp,
+            fontWeight = FontWeight.Light,
+            maxLines = 1
+        )
+        Text(
+            now.format(DateTimeFormatter.ofPattern("M月d日（E）")),
+            color = Color.White.copy(alpha = 0.85f),
+            fontSize = 12.sp,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun CustomBatteryContent(def: CustomTileDef) {
+    val context = LocalContext.current
+    var percent by remember { mutableStateOf(-1) }
+    var charging by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        fun applyIntent(intent: Intent?) {
+            if (intent == null) return
+            val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            if (level >= 0 && scale > 0) {
+                percent = level * 100 / scale
+            }
+            val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+            charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, i: Intent?) = applyIntent(i)
+        }
+        // Sticky broadcast: registering returns the current state.
+        applyIntent(
+            context.registerReceiver(
+                receiver,
+                IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+            )
+        )
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Text(
+            def.title.ifEmpty { "電池" },
+            color = Color.White.copy(alpha = 0.85f),
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.weight(1f))
+        Text(
+            if (percent >= 0) "$percent%" else "--%",
+            color = Color.White,
+            fontSize = 30.sp,
+            fontWeight = FontWeight.Light,
+            maxLines = 1
+        )
+        if (charging) {
+            Text(
+                "充電中",
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 11.sp
+            )
+        }
+    }
 }

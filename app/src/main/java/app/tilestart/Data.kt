@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -25,6 +26,8 @@ enum class TileSize(val colSpan: Int, val rowSpan: Int) {
     }
 }
 
+enum class TileKind { APP, WIDGET, CUSTOM }
+
 data class TileItem(
     val pkg: String,
     val size: TileSize = TileSize.MEDIUM,
@@ -33,11 +36,17 @@ data class TileItem(
     val widgetId: Int = -1,
     /** Free-placement cell coordinates on the 6-column grid. */
     val col: Int = 0,
-    val row: Int = 0
+    val row: Int = 0,
+    /**
+     * CUSTOM tiles are defined by a .tile text file; [pkg] then holds
+     * the definition file name (e.g. "memo.tile"), not a package.
+     */
+    val kind: TileKind = if (widgetId >= 0) TileKind.WIDGET else TileKind.APP
 )
 
 /** Stable identity of a tile across copies (relocation replaces instances). */
-val TileItem.key: String get() = pkg + "#" + widgetId
+val TileItem.key: String
+    get() = if (kind == TileKind.CUSTOM) "custom:" + pkg else pkg + "#" + widgetId
 
 /** Pure rectangle intersection test on the 6-column grid. */
 fun rectsOverlap(
@@ -111,6 +120,12 @@ val LaunchEffectLabels = listOf(
     "なし"
 )
 
+/** Names for [TilePalette] entries, used by .tile definition files. */
+val TilePaletteNames: List<String> = listOf(
+    "cobalt", "cyan", "teal", "green", "lime", "orange",
+    "magenta", "purple", "red", "brown", "steel", "sky"
+)
+
 val TilePalette: List<Int> = listOf(
     0xFF0050EF.toInt(), // cobalt
     0xFF1BA1E2.toInt(), // cyan
@@ -161,7 +176,15 @@ object AppStore {
                 val o = arr.getJSONObject(i)
                 val pkg = o.getString("p")
                 val wid = o.optInt("w", -1)
-                if (pkg in installed || wid >= 0) {
+                // "k":"c" marks a custom (.tile) tile; old JSON has no
+                // "k" and reads back as APP/WIDGET. Custom tiles skip
+                // the installed-package filter: pkg is a file name.
+                val kind = when {
+                    o.optString("k") == "c" -> TileKind.CUSTOM
+                    wid >= 0 -> TileKind.WIDGET
+                    else -> TileKind.APP
+                }
+                if (kind == TileKind.CUSTOM || pkg in installed || wid >= 0) {
                     if (!o.has("x") || !o.has("y")) hasCoords = false
                     parsed += TileItem(
                         pkg = pkg,
@@ -170,7 +193,8 @@ object AppStore {
                         colorIndex = o.optInt("c", 0),
                         widgetId = wid,
                         col = o.optInt("x", 0),
-                        row = o.optInt("y", 0)
+                        row = o.optInt("y", 0),
+                        kind = kind
                     )
                 }
             }
@@ -192,11 +216,11 @@ object AppStore {
     fun saveTiles(context: Context, tiles: List<TileItem>) {
         val arr = JSONArray()
         tiles.forEach { t ->
-            arr.put(
-                JSONObject().put("p", t.pkg).put("s", t.size.name)
-                    .put("c", t.colorIndex).put("w", t.widgetId)
-                    .put("x", t.col).put("y", t.row)
-            )
+            val o = JSONObject().put("p", t.pkg).put("s", t.size.name)
+                .put("c", t.colorIndex).put("w", t.widgetId)
+                .put("x", t.col).put("y", t.row)
+            if (t.kind == TileKind.CUSTOM) o.put("k", "c")
+            arr.put(o)
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY_TILES, arr.toString()).apply()
@@ -285,5 +309,112 @@ object AppStore {
             )
         }
         return placed
+    }
+}
+
+/**
+ * A custom tile definition parsed from one .tile text file
+ * (key=value lines; "#" starts a comment). v1 types: text, clock,
+ * battery. No command execution by design.
+ */
+data class CustomTileDef(
+    val fileName: String,
+    val type: String = "text",
+    val title: String = "",
+    val body: String = "",
+    val colorIndex: Int = 0,
+    val size: TileSize = TileSize.MEDIUM,
+    /** Package launched on tap; empty means the tile is display-only. */
+    val tapPkg: String = ""
+)
+
+object CustomTiles {
+
+    /** Android/data/app.tilestart/files/tiles (no permission needed). */
+    fun dir(context: Context): File =
+        File(context.getExternalFilesDir(null), "tiles")
+
+    /**
+     * Create the tiles directory and drop sample definitions on first
+     * run only (directory did not exist yet), so deleting the samples
+     * later does not bring them back.
+     */
+    fun ensureSamples(context: Context) {
+        val d = dir(context)
+        if (d.exists()) return
+        if (!d.mkdirs()) return
+        val samples = mapOf(
+            "memo.tile" to """
+                # 自作タイルのサンプル。書き換えて保存すると即反映されます。
+                type=text
+                title=メモ
+                body=ここに好きな文章
+                color=teal
+                size=wide
+                tap=
+            """.trimIndent(),
+            "clock.tile" to """
+                type=clock
+                title=
+                color=cobalt
+                size=medium
+                tap=com.google.android.deskclock
+            """.trimIndent(),
+            "battery.tile" to """
+                type=battery
+                title=電池
+                color=green
+                size=small
+                tap=
+            """.trimIndent()
+        )
+        samples.forEach { (name, text) ->
+            runCatching { File(d, name).writeText(text + "\n") }
+        }
+    }
+
+    /** All current definitions, keyed by file name. */
+    fun loadDefs(context: Context): Map<String, CustomTileDef> {
+        val d = dir(context)
+        val files = d.listFiles { f -> f.isFile && f.name.endsWith(".tile") }
+            ?: return emptyMap()
+        return files.sortedBy { it.name }
+            .mapNotNull { f -> runCatching { parse(f) }.getOrNull() }
+            .associateBy { it.fileName }
+    }
+
+    private fun parse(file: File): CustomTileDef {
+        val kv = mutableMapOf<String, String>()
+        file.readLines().forEach { raw ->
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#")) return@forEach
+            val eq = line.indexOf('=')
+            if (eq > 0) {
+                kv[line.substring(0, eq).trim().lowercase()] =
+                    line.substring(eq + 1).trim()
+            }
+        }
+        val colorIdx = TilePaletteNames.indexOf(
+            kv["color"]?.lowercase() ?: ""
+        ).let { if (it >= 0) it else 0 }
+        val size = when (kv["size"]?.lowercase()) {
+            "small" -> TileSize.SMALL
+            "wide" -> TileSize.WIDE
+            "full" -> TileSize.FULL
+            "tall_s", "talls" -> TileSize.TALL_S
+            "tall_m", "tallm" -> TileSize.TALL_M
+            else -> TileSize.MEDIUM
+        }
+        val type = kv["type"]?.lowercase()
+            ?.takeIf { it == "clock" || it == "battery" } ?: "text"
+        return CustomTileDef(
+            fileName = file.name,
+            type = type,
+            title = kv["title"] ?: "",
+            body = (kv["body"] ?: "").replace("\\n", "\n"),
+            colorIndex = colorIdx,
+            size = size,
+            tapPkg = kv["tap"] ?: ""
+        )
     }
 }

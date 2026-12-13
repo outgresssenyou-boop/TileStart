@@ -20,8 +20,29 @@ class WidgetHostManager(context: Context) {
     val manager: AppWidgetManager = AppWidgetManager.getInstance(context)
     val host: AppWidgetHost = AppWidgetHost(context.applicationContext, HOST_ID)
 
-    fun start() = host.startListening()
-    fun stop() = host.stopListening()
+    private var listening = false
+
+    /**
+     * Start receiving widget updates. Must be paired with [stop] on
+     * the activity lifecycle (onStart/onStop): updates a provider
+     * sends while the host is stopped are held by the system and
+     * replayed by the next startListening() call. A host that never
+     * stops looks "listening" to the system even while its process
+     * is frozen in the background, so those updates can be marked
+     * delivered and never reach the view (stale Duolingo/Photos
+     * widgets until the app is force-stopped).
+     */
+    fun start() {
+        if (listening) return
+        listening = true
+        host.startListening()
+    }
+
+    fun stop() {
+        if (!listening) return
+        listening = false
+        host.stopListening()
+    }
     fun allocate(): Int = host.allocateAppWidgetId()
     fun delete(id: Int) = host.deleteAppWidgetId(id)
     fun info(id: Int): AppWidgetProviderInfo? = manager.getAppWidgetInfo(id)
