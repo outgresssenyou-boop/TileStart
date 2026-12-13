@@ -1,3 +1,4 @@
+import java.util.Base64
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -51,7 +52,7 @@ val debugKeystoreFile =
     layout.buildDirectory.file("tilestart-debug.jks").get().asFile
 debugKeystoreFile.parentFile.mkdirs()
 debugKeystoreFile.writeBytes(
-    java.util.Base64.getDecoder().decode(debugKeystoreBase64)
+    Base64.getDecoder().decode(debugKeystoreBase64)
 )
 
 android {
