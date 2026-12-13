@@ -1389,6 +1389,14 @@ fun StartScreen(
     var flipKey by remember { mutableStateOf<String?>(null) }
 
     fun onTileTap(tile: TileItem) {
+        // Display-only custom tile (no tap= package): do nothing.
+        // Running the launch effect with nothing to launch leaves
+        // the tiles flipped away with no transition.
+        if (tile.kind == TileKind.CUSTOM &&
+            customDefs[tile.pkg]?.tapPkg.isNullOrEmpty()
+        ) {
+            return
+        }
         if (launchEffect == EFFECT_NONE) {
             onTileClick(tile)
             return
