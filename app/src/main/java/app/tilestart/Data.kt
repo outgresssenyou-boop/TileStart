@@ -314,8 +314,8 @@ object AppStore {
 
 /**
  * A custom tile definition parsed from one .tile text file
- * (key=value lines; "#" starts a comment). v1 types: text, clock,
- * battery. No command execution by design.
+ * (key=value lines; "#" starts a comment). Types: text, clock,
+ * battery, date, weather. No command execution by design.
  */
 data class CustomTileDef(
     val fileName: String,
@@ -325,7 +325,10 @@ data class CustomTileDef(
     val colorIndex: Int = 0,
     val size: TileSize = TileSize.MEDIUM,
     /** Package launched on tap; empty means the tile is display-only. */
-    val tapPkg: String = ""
+    val tapPkg: String = "",
+    /** Weather tile location (lat=/lon= in the .tile file). */
+    val lat: Double = 34.57,
+    val lon: Double = 135.59
 )
 
 object CustomTiles {
@@ -335,14 +338,27 @@ object CustomTiles {
         File(context.getExternalFilesDir(null), "tiles")
 
     /**
-     * Create the tiles directory and drop sample definitions on first
-     * run only (directory did not exist yet), so deleting the samples
-     * later does not bring them back.
+     * Create the tiles directory and drop sample definitions. A
+     * marker file (.samples) records which samples were already
+     * offered, so new sample types reach existing installs while
+     * samples the user deleted do not come back.
      */
     fun ensureSamples(context: Context) {
         val d = dir(context)
-        if (d.exists()) return
-        if (!d.mkdirs()) return
+        if (!d.exists() && !d.mkdirs()) return
+        val marker = File(d, ".samples")
+        val offered = if (marker.exists()) {
+            marker.readLines().map { it.trim() }.filter { it.isNotEmpty() }
+                .toMutableSet()
+        } else if (d.listFiles { f -> f.name.endsWith(".tile") }
+                ?.isNotEmpty() == true
+        ) {
+            // Existing install from before the marker existed: the
+            // original three samples were already offered.
+            mutableSetOf("memo.tile", "clock.tile", "battery.tile")
+        } else {
+            mutableSetOf()
+        }
         val samples = mapOf(
             "memo.tile" to """
                 # 自作タイルのサンプル。書き換えて保存すると即反映されます。
@@ -366,10 +382,40 @@ object CustomTiles {
                 color=green
                 size=small
                 tap=
+            """.trimIndent(),
+            "date.tile" to """
+                type=date
+                title=
+                color=purple
+                size=medium
+                tap=com.google.android.calendar
+            """.trimIndent(),
+            "weather.tile" to """
+                # lat/lon で場所を指定（既定は藤井寺）。Open-Meteo使用、APIキー不要。
+                type=weather
+                title=天気
+                color=sky
+                size=wide
+                lat=34.57
+                lon=135.59
+                tap=
             """.trimIndent()
         )
+        var changed = false
         samples.forEach { (name, text) ->
-            runCatching { File(d, name).writeText(text + "\n") }
+            if (name !in offered) {
+                val f = File(d, name)
+                if (!f.exists()) {
+                    runCatching { f.writeText(text + "\n") }
+                }
+                offered += name
+                changed = true
+            }
+        }
+        if (changed || !marker.exists()) {
+            runCatching {
+                marker.writeText(offered.sorted().joinToString("\n") + "\n")
+            }
         }
     }
 
@@ -406,7 +452,10 @@ object CustomTiles {
             else -> TileSize.MEDIUM
         }
         val type = kv["type"]?.lowercase()
-            ?.takeIf { it == "clock" || it == "battery" } ?: "text"
+            ?.takeIf {
+                it == "clock" || it == "battery" ||
+                    it == "date" || it == "weather"
+            } ?: "text"
         return CustomTileDef(
             fileName = file.name,
             type = type,
@@ -414,7 +463,9 @@ object CustomTiles {
             body = (kv["body"] ?: "").replace("\\n", "\n"),
             colorIndex = colorIdx,
             size = size,
-            tapPkg = kv["tap"] ?: ""
+            tapPkg = kv["tap"] ?: "",
+            lat = kv["lat"]?.toDoubleOrNull() ?: 34.57,
+            lon = kv["lon"]?.toDoubleOrNull() ?: 135.59
         )
     }
 }

@@ -131,7 +131,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 import java.time.LocalDateTime
+import org.json.JSONObject
 import java.time.format.DateTimeFormatter
 
 class MainActivity : ComponentActivity() {
@@ -2394,6 +2397,8 @@ fun AppListScreen(
                             when (def.type) {
                                 "clock" -> "時"
                                 "battery" -> "電"
+                                "date" -> "日"
+                                "weather" -> "天"
                                 else -> "文"
                             },
                             color = Color.White,
@@ -2655,6 +2660,8 @@ fun CustomTileView(
                 }
                 def.type == "clock" -> CustomClockContent(def, fontScale)
                 def.type == "battery" -> CustomBatteryContent(def, fontScale)
+                def.type == "date" -> CustomDateContent(def, fontScale)
+                def.type == "weather" -> CustomWeatherContent(def, fontScale)
                 else -> {
                     Column(Modifier.fillMaxSize()) {
                         if (def.title.isNotEmpty()) {
@@ -2770,6 +2777,214 @@ private fun CustomBatteryContent(def: CustomTileDef, fontScale: Float = 1f) {
                 color = Color.White.copy(alpha = 0.85f),
                 fontSize = (11f * fontScale.coerceAtLeast(0.75f)).sp
             )
+        }
+    }
+}
+
+@Composable
+private fun CustomDateContent(def: CustomTileDef, fontScale: Float = 1f) {
+    var now by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = LocalDateTime.now()
+            // Minute-boundary check is enough to catch the date change.
+            delay((60 - now.second) * 1000L + 50L)
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Text(
+            def.title.ifEmpty { "日付" },
+            color = Color.White.copy(alpha = 0.85f),
+            fontSize = (12f * fontScale.coerceAtLeast(0.75f)).sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.weight(1f))
+        Text(
+            now.format(DateTimeFormatter.ofPattern("M月d日（E）")),
+            color = Color.White,
+            fontSize = (26f * fontScale).sp,
+            fontWeight = FontWeight.Light,
+            maxLines = 1
+        )
+        Text(
+            now.format(DateTimeFormatter.ofPattern("yyyy年")),
+            color = Color.White.copy(alpha = 0.85f),
+            fontSize = (12f * fontScale.coerceAtLeast(0.75f)).sp,
+            maxLines = 1
+        )
+    }
+}
+
+private data class WeatherInfo(
+    val temp: Double,
+    val code: Int,
+    val maxTemp: Double?,
+    val minTemp: Double?,
+    val precipProb: Int?
+)
+
+/** Process-wide weather cache: one fetch per location per hour. */
+private object WeatherCache {
+    private val entries = mutableMapOf<String, Pair<Long, WeatherInfo>>()
+
+    @Synchronized
+    fun get(key: String): Pair<Long, WeatherInfo>? = entries[key]
+
+    @Synchronized
+    fun put(key: String, info: WeatherInfo) {
+        entries[key] = System.currentTimeMillis() to info
+    }
+}
+
+private fun weatherCodeLabel(code: Int): String = when (code) {
+    0 -> "快晴"
+    1 -> "晴れ"
+    2 -> "晴れ時々曇り"
+    3 -> "曇り"
+    45, 48 -> "霧"
+    51, 53, 55 -> "霧雨"
+    56, 57 -> "着氷性の霧雨"
+    61 -> "小雨"
+    63 -> "雨"
+    65 -> "大雨"
+    66, 67 -> "着氷性の雨"
+    71 -> "小雪"
+    73 -> "雪"
+    75 -> "大雪"
+    77 -> "霧雪"
+    80 -> "にわか雨"
+    81 -> "にわか雨"
+    82 -> "激しいにわか雨"
+    85, 86 -> "にわか雪"
+    95 -> "雷雨"
+    96, 99 -> "雹を伴う雷雨"
+    else -> "不明"
+}
+
+/** Open-Meteo forecast fetch (no API key). Null on any failure. */
+private fun fetchWeather(lat: Double, lon: Double): WeatherInfo? =
+    runCatching {
+        val url = URL(
+            "https://api.open-meteo.com/v1/forecast" +
+                "?latitude=" + lat + "&longitude=" + lon +
+                "&current=temperature_2m,weather_code" +
+                "&daily=temperature_2m_max,temperature_2m_min," +
+                "precipitation_probability_max" +
+                "&timezone=Asia%2FTokyo"
+        )
+        val conn = url.openConnection() as HttpURLConnection
+        conn.connectTimeout = 8000
+        conn.readTimeout = 8000
+        try {
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) {
+                return@runCatching null
+            }
+            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            val root = JSONObject(text)
+            val current = root.getJSONObject("current")
+            val daily = root.optJSONObject("daily")
+            fun dailyFirst(name: String): Double? {
+                val arr = daily?.optJSONArray(name) ?: return null
+                return if (arr.length() > 0 && !arr.isNull(0)) {
+                    arr.optDouble(0)
+                } else {
+                    null
+                }
+            }
+            WeatherInfo(
+                temp = current.getDouble("temperature_2m"),
+                code = current.getInt("weather_code"),
+                maxTemp = dailyFirst("temperature_2m_max"),
+                minTemp = dailyFirst("temperature_2m_min"),
+                precipProb = dailyFirst("precipitation_probability_max")
+                    ?.roundToInt()
+            )
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
+
+@Composable
+private fun CustomWeatherContent(def: CustomTileDef, fontScale: Float = 1f) {
+    val key = def.lat.toString() + "," + def.lon.toString()
+    var info by remember(key) {
+        mutableStateOf(WeatherCache.get(key)?.second)
+    }
+    var failed by remember(key) { mutableStateOf(false) }
+    LaunchedEffect(key) {
+        while (true) {
+            val cached = WeatherCache.get(key)
+            val fresh = cached != null &&
+                System.currentTimeMillis() - cached.first < 60 * 60 * 1000L
+            if (fresh) {
+                info = cached.second
+            } else {
+                val fetched = withContext(Dispatchers.IO) {
+                    fetchWeather(def.lat, def.lon)
+                }
+                if (fetched != null) {
+                    WeatherCache.put(key, fetched)
+                    info = fetched
+                    failed = false
+                } else if (info == null) {
+                    failed = true
+                }
+            }
+            // Re-check every minute; the cache gate keeps fetches
+            // to at most once an hour per location.
+            delay(60 * 1000L)
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Text(
+            def.title.ifEmpty { "天気" },
+            color = Color.White.copy(alpha = 0.85f),
+            fontSize = (12f * fontScale.coerceAtLeast(0.75f)).sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.weight(1f))
+        val w = info
+        if (w == null) {
+            Text(
+                if (failed) "取得できません" else "取得中…",
+                color = Color.White,
+                fontSize = (14f * fontScale.coerceAtLeast(0.75f)).sp,
+                maxLines = 1
+            )
+        } else {
+            Text(
+                w.temp.roundToInt().toString() + "° " +
+                    weatherCodeLabel(w.code),
+                color = Color.White,
+                fontSize = (24f * fontScale).sp,
+                fontWeight = FontWeight.Light,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            // Detail line only when the tile is big enough for it;
+            // small tiles keep just temperature + condition.
+            if (fontScale > 0.6f) {
+                val parts = mutableListOf<String>()
+                if (w.maxTemp != null && w.minTemp != null) {
+                    parts += w.maxTemp.roundToInt().toString() + "°/" +
+                        w.minTemp.roundToInt().toString() + "°"
+                }
+                if (w.precipProb != null) {
+                    parts += "降水 " + w.precipProb + "%"
+                }
+                if (parts.isNotEmpty()) {
+                    Text(
+                        parts.joinToString("  "),
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = (12f *
+                            fontScale.coerceAtLeast(0.75f)).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 }
