@@ -615,6 +615,117 @@ fun TileStartApp() {
         )
     }
 
+    // ---- Layout export / import (SAF, no permission needed) ----
+    // CI debug APKs change signing key per build, so updating means
+    // uninstall + reinstall; the backup file restores the layout.
+    var pendingImport by remember {
+        mutableStateOf<LayoutBackup.Parsed?>(null)
+    }
+
+    fun applyImport(parsed: LayoutBackup.Parsed) {
+        // Old widget ids are released; imported widgets get fresh ids.
+        tiles.forEach { if (it.widgetId >= 0) widgets.delete(it.widgetId) }
+        LayoutBackup.writeCustomFiles(context, parsed.customFiles)
+        customDefs = CustomTiles.loadDefs(context)
+        var droppedWidgets = 0
+        val restored = mutableListOf<TileItem>()
+        parsed.tiles.forEach { entry ->
+            val t = entry.tile
+            when (t.kind) {
+                TileKind.WIDGET -> {
+                    val provider = entry.provider
+                    val id = if (provider != null) widgets.allocate() else -1
+                    if (provider != null && id >= 0 &&
+                        widgets.bind(id, provider)
+                    ) {
+                        restored += t.copy(
+                            pkg = provider.packageName,
+                            widgetId = id
+                        )
+                    } else {
+                        if (id >= 0) widgets.delete(id)
+                        droppedWidgets++
+                    }
+                }
+                TileKind.APP -> {
+                    // Skip apps that are not installed on this device.
+                    if (t.pkg in appsByPkg) restored += t
+                }
+                TileKind.CUSTOM -> restored += t
+            }
+        }
+        tiles.clear()
+        tiles.addAll(restored)
+        persist()
+        parsed.lockTiles?.let {
+            lockTiles = it
+            AppStore.saveLock(context, it)
+        }
+        parsed.tiltEnabled?.let {
+            tiltEnabled = it
+            AppStore.saveTilt(context, it)
+        }
+        parsed.glassMode?.let {
+            glassMode = it
+            AppStore.saveGlass(context, it)
+        }
+        parsed.launchEffect?.let {
+            launchEffect = it
+            AppStore.saveEffect(context, it)
+        }
+        val message = if (droppedWidgets > 0) {
+            "配置を復元しました（ウィジェット" + droppedWidgets +
+                "件は再追加が必要です）"
+        } else {
+            "配置を復元しました"
+        }
+        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            val ok = runCatching {
+                val json = LayoutBackup.exportJson(context, tiles) { t ->
+                    widgets.info(t.widgetId)?.provider
+                }
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                } ?: error("openOutputStream returned null")
+            }.isSuccess
+            Toast.makeText(
+                context,
+                if (ok) "配置をエクスポートしました"
+                else "エクスポートに失敗しました",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val parsed = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    LayoutBackup.parse(
+                        input.readBytes().toString(Charsets.UTF_8)
+                    )
+                }
+            }.getOrNull()
+            if (parsed != null) {
+                pendingImport = parsed
+            } else {
+                Toast.makeText(
+                    context,
+                    "読み込めないファイルです",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
     fun launch(pkg: String) {
         val intent = context.packageManager.getLaunchIntentForPackage(pkg)
         if (intent != null) {
@@ -781,7 +892,40 @@ fun TileStartApp() {
                 showSettings = false
                 showBgDialog = true
             },
+            onExportLayout = {
+                exportLauncher.launch("tilestart-layout.json")
+            },
+            onImportLayout = {
+                importLauncher.launch(
+                    arrayOf("application/json", "text/plain", "*/*")
+                )
+            },
             onClose = { showSettings = false }
+        )
+    }
+
+    pendingImport?.let { parsed ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text("配置をインポート") },
+            text = {
+                Text(
+                    "現在のタイル配置と設定を、ファイルの内容で" +
+                        "上書きします。よろしいですか？"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingImport = null
+                    showSettings = false
+                    applyImport(parsed)
+                }) { Text("上書きする") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImport = null }) {
+                    Text("キャンセル")
+                }
+            }
         )
     }
 
@@ -998,6 +1142,8 @@ fun SettingsScreen(
     onEffectChange: (Int) -> Unit,
     wallpaperStatus: String,
     onShowBackground: () -> Unit,
+    onExportLayout: () -> Unit = {},
+    onImportLayout: () -> Unit = {},
     onClose: () -> Unit
 ) {
     Box(
@@ -1009,6 +1155,7 @@ fun SettingsScreen(
             Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.statusBars)
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1112,6 +1259,32 @@ fun SettingsScreen(
             TextButton(onClick = onShowBackground) {
                 Text(
                     "背景を選ぶ（色・壁紙）",
+                    color = Color.White,
+                    fontSize = 16.sp
+                )
+            }
+            Spacer(Modifier.height(20.dp))
+            Text(
+                "配置のバックアップ",
+                color = Color.White,
+                fontSize = 16.sp
+            )
+            Text(
+                "タイル配置・設定・自作タイル定義をファイルに保存／復元します。" +
+                    "再インストール後の復元用です",
+                color = Color.Gray,
+                fontSize = 12.sp
+            )
+            TextButton(onClick = onExportLayout) {
+                Text(
+                    "配置をエクスポート",
+                    color = Color.White,
+                    fontSize = 16.sp
+                )
+            }
+            TextButton(onClick = onImportLayout) {
+                Text(
+                    "配置をインポート",
                     color = Color.White,
                     fontSize = 16.sp
                 )
@@ -2438,7 +2611,7 @@ fun CustomTileView(
     val bg = Color(TilePalette[tile.colorIndex % TilePalette.size])
     val delayFrac = ((index % 6) * 0.05f + (index / 6) * 0.02f).coerceAtMost(0.5f)
     val cascadeP = ((flipProgress - delayFrac) / 0.5f).coerceIn(0f, 1f)
-    Box(
+    BoxWithConstraints(
         modifier
             .launchEffectLayer(effect, flipProgress, cascadeP, isFlipTarget)
             .then(
@@ -2446,6 +2619,8 @@ fun CustomTileView(
             )
             .clickable(onClick = onClick)
     ) {
+        val fontScale = (minOf(maxWidth, maxHeight) / 110.dp)
+            .coerceIn(0.5f, 1f)
         Box(
             Modifier
                 .fillMaxSize()
@@ -2459,14 +2634,14 @@ fun CustomTileView(
                         )
                     }
                 }
-                .padding(8.dp)
+                .padding((8f * fontScale).dp)
         ) {
             when {
                 def == null -> {
                     Text(
                         "定義なし",
                         color = Color.White,
-                        fontSize = 13.sp,
+                        fontSize = (13f * fontScale.coerceAtLeast(0.75f)).sp,
                         modifier = Modifier.align(Alignment.Center)
                     )
                     Text(
@@ -2478,15 +2653,16 @@ fun CustomTileView(
                         modifier = Modifier.align(Alignment.BottomStart)
                     )
                 }
-                def.type == "clock" -> CustomClockContent(def)
-                def.type == "battery" -> CustomBatteryContent(def)
+                def.type == "clock" -> CustomClockContent(def, fontScale)
+                def.type == "battery" -> CustomBatteryContent(def, fontScale)
                 else -> {
                     Column(Modifier.fillMaxSize()) {
                         if (def.title.isNotEmpty()) {
                             Text(
                                 def.title,
                                 color = Color.White.copy(alpha = 0.85f),
-                                fontSize = 12.sp,
+                                fontSize = (12f *
+                                    fontScale.coerceAtLeast(0.75f)).sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -2495,11 +2671,8 @@ fun CustomTileView(
                         Text(
                             def.body,
                             color = Color.White,
-                            fontSize = if (tile.size == TileSize.SMALL) {
-                                12.sp
-                            } else {
-                                15.sp
-                            },
+                            fontSize = (15f *
+                                fontScale.coerceAtLeast(0.8f)).sp,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -2510,7 +2683,7 @@ fun CustomTileView(
 }
 
 @Composable
-private fun CustomClockContent(def: CustomTileDef) {
+private fun CustomClockContent(def: CustomTileDef, fontScale: Float = 1f) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -2524,7 +2697,7 @@ private fun CustomClockContent(def: CustomTileDef) {
             Text(
                 def.title,
                 color = Color.White.copy(alpha = 0.85f),
-                fontSize = 12.sp,
+                fontSize = (12f * fontScale.coerceAtLeast(0.75f)).sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -2533,21 +2706,21 @@ private fun CustomClockContent(def: CustomTileDef) {
         Text(
             now.format(DateTimeFormatter.ofPattern("HH:mm")),
             color = Color.White,
-            fontSize = 34.sp,
+            fontSize = (34f * fontScale).sp,
             fontWeight = FontWeight.Light,
             maxLines = 1
         )
         Text(
             now.format(DateTimeFormatter.ofPattern("M月d日（E）")),
             color = Color.White.copy(alpha = 0.85f),
-            fontSize = 12.sp,
+            fontSize = (12f * fontScale.coerceAtLeast(0.75f)).sp,
             maxLines = 1
         )
     }
 }
 
 @Composable
-private fun CustomBatteryContent(def: CustomTileDef) {
+private fun CustomBatteryContent(def: CustomTileDef, fontScale: Float = 1f) {
     val context = LocalContext.current
     var percent by remember { mutableStateOf(-1) }
     var charging by remember { mutableStateOf(false) }
@@ -2579,7 +2752,7 @@ private fun CustomBatteryContent(def: CustomTileDef) {
         Text(
             def.title.ifEmpty { "電池" },
             color = Color.White.copy(alpha = 0.85f),
-            fontSize = 12.sp,
+            fontSize = (12f * fontScale.coerceAtLeast(0.75f)).sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -2587,7 +2760,7 @@ private fun CustomBatteryContent(def: CustomTileDef) {
         Text(
             if (percent >= 0) "$percent%" else "--%",
             color = Color.White,
-            fontSize = 30.sp,
+            fontSize = (30f * fontScale).sp,
             fontWeight = FontWeight.Light,
             maxLines = 1
         )
@@ -2595,7 +2768,7 @@ private fun CustomBatteryContent(def: CustomTileDef) {
             Text(
                 "充電中",
                 color = Color.White.copy(alpha = 0.85f),
-                fontSize = 11.sp
+                fontSize = (11f * fontScale.coerceAtLeast(0.75f)).sp
             )
         }
     }
