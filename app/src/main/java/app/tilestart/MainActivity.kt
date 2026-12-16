@@ -2321,8 +2321,8 @@ fun TileView(
                         IntOffset.Zero
                     } else {
                         IntOffset(
-                            (tiltYState.value * 0.45f).dp.roundToPx(),
-                            (-tiltXState.value * 0.45f).dp.roundToPx()
+                            (-tiltYState.value * 0.25f).dp.roundToPx(),
+                            (tiltXState.value * 0.25f).dp.roundToPx()
                         )
                     }
                 }
@@ -2681,8 +2681,8 @@ fun CustomTileView(
                         IntOffset.Zero
                     } else {
                         IntOffset(
-                            (tiltYState.value * 0.45f).dp.roundToPx(),
-                            (-tiltXState.value * 0.45f).dp.roundToPx()
+                            (-tiltYState.value * 0.25f).dp.roundToPx(),
+                            (tiltXState.value * 0.25f).dp.roundToPx()
                         )
                     }
                 }
