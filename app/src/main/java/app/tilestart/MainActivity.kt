@@ -1994,7 +1994,6 @@ fun StartScreen(
                                             modifier = Modifier.fillMaxSize(),
                                             tiltXState = tiltXState,
                                             tiltYState = tiltYState,
-                                            showLabels = showLabels,
                                             glassMode = glassMode,
                                             externalFrost = glassMode
                                         )
