@@ -305,6 +305,7 @@ fun TileStartApp() {
     var tilesDragging by remember { mutableStateOf(false) }
     var lockTiles by remember { mutableStateOf(AppStore.loadLock(context)) }
     var tiltEnabled by remember { mutableStateOf(AppStore.loadTilt(context)) }
+    var showLabels by remember { mutableStateOf(AppStore.loadShowLabels(context)) }
     var showSettings by remember { mutableStateOf(false) }
     var glassMode by remember { mutableStateOf(AppStore.loadGlass(context)) }
     var launchEffect by remember { mutableStateOf(AppStore.loadEffect(context)) }
@@ -852,6 +853,7 @@ fun TileStartApp() {
                 onShowBackground = { showBgDialog = true },
                 locked = lockTiles,
                 tiltEnabled = tiltEnabled,
+                showLabels = showLabels,
                 glassMode = glassMode,
                 launchEffect = launchEffect,
                 hazeState = hazeState,
@@ -880,6 +882,11 @@ fun TileStartApp() {
             onTiltChange = {
                 tiltEnabled = it
                 AppStore.saveTilt(context, it)
+            },
+            showLabels = showLabels,
+            onShowLabelsChange = {
+                showLabels = it
+                AppStore.saveShowLabels(context, it)
             },
             glassMode = glassMode,
             onGlassChange = {
@@ -1140,6 +1147,8 @@ fun SettingsScreen(
     onLockChange: (Boolean) -> Unit,
     tiltEnabled: Boolean,
     onTiltChange: (Boolean) -> Unit,
+    showLabels: Boolean,
+    onShowLabelsChange: (Boolean) -> Unit,
     glassMode: Boolean,
     onGlassChange: (Boolean) -> Unit,
     launchEffect: Int,
@@ -1212,6 +1221,26 @@ fun SettingsScreen(
                     )
                 }
                 Switch(checked = tiltEnabled, onCheckedChange = onTiltChange)
+            }
+            Spacer(Modifier.height(20.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "アプリ名を表示する",
+                        color = Color.White,
+                        fontSize = 16.sp
+                    )
+                    Text(
+                        "オフにするとタイルのアイコン名が消えます",
+                        color = Color.Gray,
+                        fontSize = 12.sp
+                    )
+                }
+                Switch(checked = showLabels, onCheckedChange = onShowLabelsChange)
             }
             Spacer(Modifier.height(20.dp))
             Row(
@@ -1376,6 +1405,7 @@ fun StartScreen(
     onDraggingChanged: (Boolean) -> Unit,
     locked: Boolean,
     tiltEnabled: Boolean,
+    showLabels: Boolean,
     glassMode: Boolean,
     launchEffect: Int,
     hazeState: HazeState,
@@ -1964,6 +1994,7 @@ fun StartScreen(
                                             modifier = Modifier.fillMaxSize(),
                                             tiltXState = tiltXState,
                                             tiltYState = tiltYState,
+                                            showLabels = showLabels,
                                             glassMode = glassMode,
                                             externalFrost = glassMode
                                         )
@@ -2034,6 +2065,7 @@ fun StartScreen(
                                                 modifier = Modifier.fillMaxSize(),
                                                 tiltXState = tiltXState,
                                                 tiltYState = tiltYState,
+                                            showLabels = showLabels,
                                                 glassMode = glassMode,
                                                 hazeState = hazeState,
                                                 externalFrost = glassMode
@@ -2235,6 +2267,7 @@ fun TileView(
     modifier: Modifier = Modifier,
     tiltXState: State<Float>? = null,
     tiltYState: State<Float>? = null,
+    showLabels: Boolean = true,
     glassMode: Boolean = false,
     hazeState: HazeState? = null,
     externalFrost: Boolean = false
@@ -2347,7 +2380,7 @@ fun TileView(
                         ),
                     contentScale = ContentScale.Fit
                 )
-                Text(
+                if (showLabels) Text(
                     app.label,
                     color = Color.White,
                     fontSize = 11.sp,

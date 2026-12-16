@@ -253,6 +253,15 @@ object AppStore {
             .edit().putBoolean("tilt_on", value).apply()
     }
 
+    fun loadShowLabels(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean("show_labels", true)
+
+    fun saveShowLabels(context: Context, value: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean("show_labels", value).apply()
+    }
+
     fun loadGlass(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getBoolean("glass_on", false)
