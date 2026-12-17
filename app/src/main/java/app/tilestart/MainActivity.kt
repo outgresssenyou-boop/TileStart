@@ -1003,7 +1003,7 @@ fun TileStartApp() {
                     dir.mkdirs()
                     val f = java.io.File(dir, tile.pkg)
                     val lines = if (f.exists()) f.readLines().filterNot { it.trim().lowercase().startsWith("tap=") } else listOf("type=weather", "title=天気")
-                    f.writeText((lines + "tap=" + value).joinToString("\n") + "\n")
+                    f.writeText((lines + ("tap=" + value)).joinToString("\n") + "\n")
                     customDefs = CustomTiles.loadDefs(context)
                     // Verify by reading back: only claim success when
                     // the reloaded definition actually holds the value.
@@ -1021,7 +1021,7 @@ fun TileStartApp() {
                     val dir = CustomTiles.dir(context); dir.mkdirs()
                     val f = java.io.File(dir, tile.pkg)
                     val lines = if (f.exists()) f.readLines().filterNot { it.trim().lowercase().startsWith("body=") } else listOf("type=text", "title=メモ")
-                    f.writeText((lines + "body=" + value.replace("\n", "\\n")).joinToString("\n") + "\n")
+                    f.writeText((lines + ("body=" + value.replace("\n", "\\n"))).joinToString("\n") + "\n")
                     customDefs = CustomTiles.loadDefs(context)
                     val ok = customDefs[tile.pkg]?.body?.trim() == value.trim()
                     Toast.makeText(
