@@ -732,6 +732,12 @@ fun TileStartApp() {
     }
 
     fun launch(pkg: String) {
+        if (pkg.startsWith("http://") || pkg.startsWith("https://")) {
+            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(pkg))
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(intent) }
+            return
+        }
         val intent = context.packageManager.getLaunchIntentForPackage(pkg)
         if (intent != null) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

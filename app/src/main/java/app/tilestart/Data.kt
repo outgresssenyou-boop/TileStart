@@ -407,7 +407,7 @@ object CustomTiles {
                 size=wide
                 lat=34.57
                 lon=135.59
-                tap=
+                tap=https://tenki.jp/forecast/6/30/6200/27226/
             """.trimIndent()
         )
         var changed = false
