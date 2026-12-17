@@ -2680,7 +2680,7 @@ fun TileMenuDialog(
                     }
                 }
                 if (tapTarget != null) {
-                    var tapText by remember(tile.key) { mutableStateOf(tapTarget) }
+                    var tapText by remember(tapTarget) { mutableStateOf(tapTarget) }
                     Text("タップ先（URLまたはパッケージ名）", fontSize = 13.sp, color = Color.Gray)
                     OutlinedTextField(value = tapText, onValueChange = { tapText = it }, singleLine = true)
                     TextButton(onClick = { onSetTap(tapText.trim()) }) { Text("タップ先を保存") }
