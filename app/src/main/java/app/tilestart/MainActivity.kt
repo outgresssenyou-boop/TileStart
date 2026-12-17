@@ -1005,7 +1005,7 @@ fun TileStartApp() {
                     val lines = if (f.exists()) f.readLines().filterNot { it.trim().lowercase().startsWith("tap=") } else listOf("type=weather", "title=天気")
                     f.writeText((lines + "tap=" + value).joinToString("\n") + "\n")
                     customDefs = CustomTiles.loadDefs(context)
-                    Toast.makeText(context, "タップ先を保存しました", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "保存: " + value + " / " + f.absolutePath, Toast.LENGTH_LONG).show()
                     menuTileKey = null
                 }
             )
