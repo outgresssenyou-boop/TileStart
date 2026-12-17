@@ -1023,7 +1023,7 @@ fun TileStartApp() {
                     val lines = if (f.exists()) f.readLines().filterNot { it.trim().lowercase().startsWith("body=") } else listOf("type=text", "title=メモ")
                     f.writeText((lines + "body=" + value.replace("\n", "\\n")).joinToString("\n") + "\n")
                     customDefs = CustomTiles.loadDefs(context)
-                    val ok = customDefs[tile.pkg]?.body == value.trim()
+                    val ok = customDefs[tile.pkg]?.body?.trim() == value.trim()
                     Toast.makeText(
                         context,
                         if (ok) "メモを保存しました"
