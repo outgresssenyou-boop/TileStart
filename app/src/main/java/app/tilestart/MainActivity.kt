@@ -1007,6 +1007,16 @@ fun TileStartApp() {
                     customDefs = CustomTiles.loadDefs(context)
                     Toast.makeText(context, "保存: " + value + " / " + f.absolutePath, Toast.LENGTH_LONG).show()
                     menuTileKey = null
+                },
+                bodyTarget = if (tile.kind == TileKind.CUSTOM && customDefs[tile.pkg]?.type == "text") customDefs[tile.pkg]?.body ?: "" else null,
+                onSetBody = { value ->
+                    val dir = CustomTiles.dir(context); dir.mkdirs()
+                    val f = java.io.File(dir, tile.pkg)
+                    val lines = if (f.exists()) f.readLines().filterNot { it.trim().lowercase().startsWith("body=") } else listOf("type=text", "title=メモ")
+                    f.writeText((lines + "body=" + value.replace("\n", "\\n")).joinToString("\n") + "\n")
+                    customDefs = CustomTiles.loadDefs(context)
+                    Toast.makeText(context, "メモを保存しました", Toast.LENGTH_SHORT).show()
+                    menuTileKey = null
                 }
             )
         }
@@ -2623,7 +2633,9 @@ fun TileMenuDialog(
     onRecolor: (Int) -> Unit,
     onUnpin: () -> Unit,
     tapTarget: String? = null,
-    onSetTap: (String) -> Unit = {}
+    onSetTap: (String) -> Unit = {},
+    bodyTarget: String? = null,
+    onSetBody: (String) -> Unit = {}
 ) {
     val sizeLabel = tileSizeLabel(tile.size)
     AlertDialog(
@@ -2678,6 +2690,12 @@ fun TileMenuDialog(
                             }
                         }
                     }
+                }
+                if (bodyTarget != null) {
+                    var bodyText by remember(bodyTarget) { mutableStateOf(bodyTarget) }
+                    Text("メモ本文", fontSize = 13.sp, color = Color.Gray)
+                    OutlinedTextField(value = bodyText, onValueChange = { bodyText = it })
+                    TextButton(onClick = { onSetBody(bodyText) }) { Text("メモを保存") }
                 }
                 if (tapTarget != null) {
                     var tapText by remember(tapTarget) { mutableStateOf(tapTarget) }
