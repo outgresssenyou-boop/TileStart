@@ -1005,7 +1005,15 @@ fun TileStartApp() {
                     val lines = if (f.exists()) f.readLines().filterNot { it.trim().lowercase().startsWith("tap=") } else listOf("type=weather", "title=天気")
                     f.writeText((lines + "tap=" + value).joinToString("\n") + "\n")
                     customDefs = CustomTiles.loadDefs(context)
-                    Toast.makeText(context, "保存: " + value + " / " + f.absolutePath, Toast.LENGTH_LONG).show()
+                    // Verify by reading back: only claim success when
+                    // the reloaded definition actually holds the value.
+                    val ok = customDefs[tile.pkg]?.tapPkg == value
+                    Toast.makeText(
+                        context,
+                        if (ok) "タップ先を保存しました"
+                        else "保存を確認できませんでした（" + f.name + "）",
+                        Toast.LENGTH_LONG
+                    ).show()
                     menuTileKey = null
                 },
                 bodyTarget = if (tile.kind == TileKind.CUSTOM && customDefs[tile.pkg]?.type == "text") customDefs[tile.pkg]?.body ?: "" else null,
@@ -1015,7 +1023,13 @@ fun TileStartApp() {
                     val lines = if (f.exists()) f.readLines().filterNot { it.trim().lowercase().startsWith("body=") } else listOf("type=text", "title=メモ")
                     f.writeText((lines + "body=" + value.replace("\n", "\\n")).joinToString("\n") + "\n")
                     customDefs = CustomTiles.loadDefs(context)
-                    Toast.makeText(context, "メモを保存しました", Toast.LENGTH_SHORT).show()
+                    val ok = customDefs[tile.pkg]?.body == value.trim()
+                    Toast.makeText(
+                        context,
+                        if (ok) "メモを保存しました"
+                        else "保存を確認できませんでした（" + f.name + "）",
+                        Toast.LENGTH_LONG
+                    ).show()
                     menuTileKey = null
                 }
             )
@@ -1479,12 +1493,17 @@ fun StartScreen(
     }
 
     fun onTileTap(tile: TileItem) {
-        // Display-only custom tile (no tap= package): do nothing.
+        // Display-only custom tile (no tap= package): do nothing,
+        // except a text (memo) tile, where a tap opens the editor
+        // (the long-press menu) so it can be written casually.
         // Running the launch effect with nothing to launch leaves
         // the tiles flipped away with no transition.
         if (tile.kind == TileKind.CUSTOM &&
             customDefs[tile.pkg]?.tapPkg.isNullOrEmpty()
         ) {
+            if (customDefs[tile.pkg]?.type == "text") {
+                onTileLongClick(tile)
+            }
             return
         }
         if (launchEffect == EFFECT_NONE) {
@@ -2642,7 +2661,9 @@ fun TileMenuDialog(
         onDismissRequest = onDismiss,
         title = { Text("タイル設定（現在：$sizeLabel）") },
         text = {
-            Column {
+            // Scrollable: with memo body + tap target fields the
+            // dialog is taller than some screens.
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 // Resizing applies to widget tiles too: the tile's cell
                 // span changes and the widget view is re-measured with
                 // the new dimensions (updateAppWidgetSize). Only the
