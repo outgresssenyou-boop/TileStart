@@ -75,6 +75,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -993,6 +994,16 @@ fun TileStartApp() {
                         if (current.widgetId >= 0) widgets.delete(current.widgetId)
                         tiles.removeAt(index)
                         persist()
+                    }
+                    menuTileKey = null
+                },
+                tapTarget = if (tile.kind == TileKind.CUSTOM) customDefs[tile.pkg]?.tapPkg ?: "" else null,
+                onSetTap = { value ->
+                    val f = java.io.File(CustomTiles.dir(context), tile.pkg)
+                    if (f.exists()) {
+                        val lines = f.readLines().filterNot { it.trim().lowercase().startsWith("tap=") }
+                        f.writeText((lines + "tap=" + value).joinToString("\n") + "\n")
+                        customDefs = CustomTiles.loadDefs(context)
                     }
                     menuTileKey = null
                 }
@@ -2609,7 +2620,9 @@ fun TileMenuDialog(
     onDismiss: () -> Unit,
     onResize: (TileSize) -> Unit,
     onRecolor: (Int) -> Unit,
-    onUnpin: () -> Unit
+    onUnpin: () -> Unit,
+    tapTarget: String? = null,
+    onSetTap: (String) -> Unit = {}
 ) {
     val sizeLabel = tileSizeLabel(tile.size)
     AlertDialog(
@@ -2664,6 +2677,12 @@ fun TileMenuDialog(
                             }
                         }
                     }
+                }
+                if (tapTarget != null) {
+                    var tapText by remember(tile.key) { mutableStateOf(tapTarget) }
+                    Text("タップ先（URLまたはパッケージ名）", fontSize = 13.sp, color = Color.Gray)
+                    OutlinedTextField(value = tapText, onValueChange = { tapText = it }, singleLine = true)
+                    TextButton(onClick = { onSetTap(tapText.trim()) }) { Text("タップ先を保存") }
                 }
                 TextButton(onClick = onUnpin) {
                     Text(if (isWidget) "ウィジェットを削除する" else "ピン留めを外す")
