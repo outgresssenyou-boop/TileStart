@@ -999,12 +999,13 @@ fun TileStartApp() {
                 },
                 tapTarget = if (tile.kind == TileKind.CUSTOM) customDefs[tile.pkg]?.tapPkg ?: "" else null,
                 onSetTap = { value ->
-                    val f = java.io.File(CustomTiles.dir(context), tile.pkg)
-                    if (f.exists()) {
-                        val lines = f.readLines().filterNot { it.trim().lowercase().startsWith("tap=") }
-                        f.writeText((lines + "tap=" + value).joinToString("\n") + "\n")
-                        customDefs = CustomTiles.loadDefs(context)
-                    }
+                    val dir = CustomTiles.dir(context)
+                    dir.mkdirs()
+                    val f = java.io.File(dir, tile.pkg)
+                    val lines = if (f.exists()) f.readLines().filterNot { it.trim().lowercase().startsWith("tap=") } else listOf("type=weather", "title=天気")
+                    f.writeText((lines + "tap=" + value).joinToString("\n") + "\n")
+                    customDefs = CustomTiles.loadDefs(context)
+                    Toast.makeText(context, "タップ先を保存しました", Toast.LENGTH_SHORT).show()
                     menuTileKey = null
                 }
             )
