@@ -2713,13 +2713,13 @@ fun TileMenuDialog(
                     }
                 }
                 if (bodyTarget != null) {
-                    var bodyText by remember(bodyTarget) { mutableStateOf(bodyTarget) }
+                    var bodyText by remember { mutableStateOf(bodyTarget) }
                     Text("メモ本文", fontSize = 13.sp, color = Color.Gray)
                     OutlinedTextField(value = bodyText, onValueChange = { bodyText = it })
                     TextButton(onClick = { onSetBody(bodyText) }) { Text("メモを保存") }
                 }
                 if (tapTarget != null) {
-                    var tapText by remember(tapTarget) { mutableStateOf(tapTarget) }
+                    var tapText by remember { mutableStateOf(tapTarget) }
                     Text("タップ先（URLまたはパッケージ名）", fontSize = 13.sp, color = Color.Gray)
                     OutlinedTextField(value = tapText, onValueChange = { tapText = it }, singleLine = true)
                     TextButton(onClick = { onSetTap(tapText.trim()) }) { Text("タップ先を保存") }
