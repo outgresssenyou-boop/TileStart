@@ -198,17 +198,18 @@ object AppStore {
                     )
                 }
             }
-            if (parsed.isNotEmpty()) {
-                if (hasCoords) return parsed
-                // Layouts saved before free placement carry no coordinates:
-                // pack them in saved order, which reproduces the old look.
-                val placed = mutableListOf<TileItem>()
-                for (t in parsed) {
-                    val (c, r) = placed.firstFit(t.size)
-                    placed += t.copy(col = c, row = r)
-                }
-                return placed
+            if (hasCoords) return parsed
+            // Layouts saved before free placement carry no coordinates:
+            // pack them in saved order, which reproduces the old look.
+            // A saved layout may legitimately be empty (for example,
+            // after its last app tile was uninstalled), so do not fall
+            // through to the first-run defaults when JSON exists.
+            val placed = mutableListOf<TileItem>()
+            for (t in parsed) {
+                val (c, r) = placed.firstFit(t.size)
+                placed += t.copy(col = c, row = r)
             }
+            return placed
         }
         return defaultTiles(apps).toMutableList()
     }

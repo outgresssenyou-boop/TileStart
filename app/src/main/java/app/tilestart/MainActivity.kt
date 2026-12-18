@@ -292,7 +292,8 @@ private fun loadWallpaperBitmap(context: Context): WallpaperFetch {
 @Composable
 fun TileStartApp() {
     val context = LocalContext.current
-    val apps = remember { AppStore.loadApps(context) }
+    val appsState = remember { mutableStateOf(AppStore.loadApps(context)) }
+    val apps by appsState
     val appsByPkg = remember(apps) { apps.associateBy { it.pkg } }
     val tiles = remember {
         mutableStateListOf<TileItem>().apply { addAll(AppStore.loadTiles(context, apps)) }
@@ -300,7 +301,8 @@ fun TileStartApp() {
     // The all-apps list is a state-driven overlay above the tile
     // screen (below the dock), not a pager page: no swipe navigation.
     var showAppList by remember { mutableStateOf(false) }
-    var menuTileKey by remember { mutableStateOf<String?>(null) }
+    val menuTileKeyState = remember { mutableStateOf<String?>(null) }
+    var menuTileKey by menuTileKeyState
     var bgChoice by remember { mutableStateOf(AppStore.loadBg(context)) }
     var showBgDialog by remember { mutableStateOf(false) }
     var tilesDragging by remember { mutableStateOf(false) }
@@ -440,6 +442,56 @@ fun TileStartApp() {
     var pendingWidgetPkg by remember { mutableStateOf<String?>(null) }
 
     fun persist() = AppStore.saveTiles(context, tiles)
+
+    // Keep the launcher list and home tiles in sync with package
+    // installs, updates, and uninstalls while TileStart is running.
+    // Only ordinary app tiles are pruned: custom (.tile) tiles use a
+    // file name in pkg, and widget tiles must survive even when their
+    // provider package has no launcher entry in the refreshed list.
+    fun refreshInstalledApps() {
+        val refreshedApps = AppStore.loadApps(context)
+        appsState.value = refreshedApps
+        val installedPkgs = refreshedApps.map { it.pkg }.toSet()
+        val removedTileKeys = tiles
+            .filter { it.kind == TileKind.APP && it.pkg !in installedPkgs }
+            .map { it.key }
+            .toSet()
+        if (removedTileKeys.isEmpty()) return
+        tiles.removeAll { it.key in removedTileKeys }
+        if (menuTileKeyState.value?.let { it in removedTileKeys } == true) {
+            menuTileKeyState.value = null
+        }
+        persist()
+    }
+
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, intent: Intent?) {
+                // An update first broadcasts PACKAGE_REMOVED with
+                // EXTRA_REPLACING=true, then PACKAGE_ADDED/REPLACED.
+                // Do not prune the tile during that intermediate step.
+                val replacing = intent?.getBooleanExtra(
+                    Intent.EXTRA_REPLACING,
+                    false
+                ) == true
+                if (
+                    intent?.action == Intent.ACTION_PACKAGE_REMOVED &&
+                    replacing
+                ) {
+                    return
+                }
+                refreshInstalledApps()
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        }
+        context.registerReceiver(receiver, filter)
+        onDispose { context.unregisterReceiver(receiver) }
+    }
 
     fun finishAddWidget(id: Int) {
         // Prefer the live provider info; fall back to the package captured
