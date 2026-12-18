@@ -33,6 +33,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -1937,17 +1938,74 @@ fun StartScreen(
                             } else {
                                 cellOffset(tile.col, tile.row)
                             }
-                            // Existing tiles glide aside (and back) as the
-                            // dragged tile hovers over them. The state is
-                            // read inside the offset lambda (layout phase),
-                            // so the animation does not recompose the tile.
-                            // The dragged tile itself follows the finger
-                            // directly, with no animation lag.
+                            // Physical shove: before the snapped preview
+                            // moves a tile to its dodge cell, the dragged
+                            // tile already nudges it in proportion to how
+                            // much their rectangles overlap, along the
+                            // shallower penetration axis, away from the
+                            // dragged tile's centre (like icons in a
+                            // Windows folder being pushed aside). The
+                            // spring then carries it to the dodge cell
+                            // with a slight overshoot, so it feels pushed
+                            // rather than teleported. The drop layout
+                            // itself is unchanged: previewPositions still
+                            // decides where tiles finally land.
+                            val shove = if (dragged == null || isDragged) {
+                                Offset.Zero
+                            } else {
+                                val dw = cellPx * dragged.size.colSpan +
+                                    gapPx * (dragged.size.colSpan - 1)
+                                val dh = cellPx * dragged.size.rowSpan +
+                                    gapPx * (dragged.size.rowSpan - 1)
+                                val tw = cellPx * tile.size.colSpan +
+                                    gapPx * (tile.size.colSpan - 1)
+                                val th = cellPx * tile.size.rowSpan +
+                                    gapPx * (tile.size.rowSpan - 1)
+                                val overlapX = minOf(
+                                    dragVisual.x + dw, base.x + tw
+                                ) - maxOf(dragVisual.x, base.x)
+                                val overlapY = minOf(
+                                    dragVisual.y + dh, base.y + th
+                                ) - maxOf(dragVisual.y, base.y)
+                                if (overlapX <= 0f || overlapY <= 0f) {
+                                    Offset.Zero
+                                } else if (overlapX < overlapY) {
+                                    val dir = if (
+                                        base.x + tw / 2f >=
+                                        dragVisual.x + dw / 2f
+                                    ) 1f else -1f
+                                    Offset(
+                                        dir * minOf(
+                                            overlapX * 0.45f,
+                                            unitPx * 0.35f
+                                        ),
+                                        0f
+                                    )
+                                } else {
+                                    val dir = if (
+                                        base.y + th / 2f >=
+                                        dragVisual.y + dh / 2f
+                                    ) 1f else -1f
+                                    Offset(
+                                        0f,
+                                        dir * minOf(
+                                            overlapY * 0.45f,
+                                            unitPx * 0.35f
+                                        )
+                                    )
+                                }
+                            }
+                            // Existing tiles are shoved aside (and spring
+                            // back) as the dragged tile hovers over them.
+                            // The state is read inside the offset lambda
+                            // (layout phase), so the animation does not
+                            // recompose the tile. The dragged tile itself
+                            // follows the finger directly, with no lag.
                             val animatedBase = animateOffsetAsState(
-                                targetValue = base,
-                                animationSpec = tween(
-                                    durationMillis = 180,
-                                    easing = FastOutSlowInEasing
+                                targetValue = base + shove,
+                                animationSpec = spring(
+                                    dampingRatio = 0.62f,
+                                    stiffness = 320f
                                 ),
                                 label = "tileDodge"
                             )
