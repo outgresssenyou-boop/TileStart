@@ -31,6 +31,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -1726,17 +1727,22 @@ fun StartScreen(
                 onDraggingChanged(false)
             }
 
-            // Shove the tiles overlapped by the drop target in the drag
-            // direction, cascading into further tiles. Applies the pushed
-            // layout and returns true when it stays consistent (in bounds,
-            // no overlaps); otherwise changes nothing.
-            fun tryPush(
+            // Compute where tiles would end up if the dragged tile were
+            // dropped at (tc, tr): tiles overlapped by the drop target are
+            // shoved in the drag direction, cascading into further tiles.
+            // Returns the proposed positions (dragged tile included), or
+            // null when the result would be inconsistent (out of bounds,
+            // overlapping, or nothing to shove). Pure: changes nothing, so
+            // the same calculation drives both the live drag preview
+            // (tiles visibly dodging out of the way) and the drop itself,
+            // keeping what you see while dragging equal to what lands.
+            fun pushProposal(
                 dragged: TileItem,
                 tc: Int,
                 tr: Int,
                 dc: Int,
                 dr: Int
-            ): Boolean {
+            ): Map<String, Pair<Int, Int>>? {
                 val proposed = mutableMapOf<String, Pair<Int, Int>>()
                 proposed[dragged.key] = tc to tr
                 fun posOf(t: TileItem): Pair<Int, Int> =
@@ -1759,10 +1765,10 @@ fun StartScreen(
                         }
                     }
                 }
-                if (proposed.size <= 1) return false
+                if (proposed.size <= 1) return null
                 for (t in tiles) {
                     val (c, r) = posOf(t)
-                    if (c < 0 || r < 0 || c + t.size.colSpan > 6) return false
+                    if (c < 0 || r < 0 || c + t.size.colSpan > 6) return null
                 }
                 for (a in tiles) {
                     val (ac, ar) = posOf(a)
@@ -1770,10 +1776,24 @@ fun StartScreen(
                         if (b.key <= a.key) continue
                         val (bc, br) = posOf(b)
                         if (rectsOverlap(ac, ar, a.size, bc, br, b.size)) {
-                            return false
+                            return null
                         }
                     }
                 }
+                return proposed
+            }
+
+            // Apply the pushed layout; false (changing nothing) when the
+            // proposal is inconsistent.
+            fun tryPush(
+                dragged: TileItem,
+                tc: Int,
+                tr: Int,
+                dc: Int,
+                dr: Int
+            ): Boolean {
+                val proposed = pushProposal(dragged, tc, tr, dc, dr)
+                    ?: return false
                 for ((k, pos) in proposed) {
                     val t = tiles.firstOrNull { it.key == k } ?: continue
                     if (t.col != pos.first || t.row != pos.second) {
@@ -1782,6 +1802,43 @@ fun StartScreen(
                 }
                 onPersist()
                 return true
+            }
+
+            // Live preview positions while dragging: where each existing
+            // tile should dodge to for the current snapped drop cell.
+            // Mirrors endDrag exactly (push first, single-tile swap as
+            // fallback, free area = nobody moves), so the animation
+            // settles into the layout the drop will actually produce.
+            fun dragPreviewPositions(
+                dragged: TileItem
+            ): Map<String, Pair<Int, Int>> {
+                val (tc, tr) = snappedCell(dragged)
+                if (tc == dragStartCol && tr == dragStartRow) {
+                    return emptyMap()
+                }
+                if (tiles.isAreaFree(tc, tr, dragged.size, setOf(dragged.key))) {
+                    return emptyMap()
+                }
+                pushProposal(
+                    dragged, tc, tr, tc - dragStartCol, tr - dragStartRow
+                )?.let { return it }
+                val overlapped = tiles.filter {
+                    it.key != dragged.key && it.overlaps(tc, tr, dragged.size)
+                }
+                if (overlapped.size == 1) {
+                    val other = overlapped[0]
+                    val swapFits =
+                        dragStartCol + other.size.colSpan <= 6 &&
+                            tiles.isAreaFree(
+                                dragStartCol, dragStartRow,
+                                other.size,
+                                setOf(dragged.key, other.key)
+                            )
+                    if (swapFits) {
+                        return mapOf(other.key to (dragStartCol to dragStartRow))
+                    }
+                }
+                return emptyMap()
             }
 
             fun endDrag(key: String, allowMenu: Boolean) {
@@ -1842,8 +1899,12 @@ fun StartScreen(
                         .fillMaxWidth()
                         .height(contentHeight)
                 ) {
-                    // Drop preview: where the dragged tile will land.
+                    // Drop preview: where the dragged tile will land, and
+                    // where existing tiles dodge to while it hovers.
                     val dragged = dragKey?.let { currentTile(it) }
+                    val previewPositions = dragged?.let {
+                        dragPreviewPositions(it)
+                    } ?: emptyMap()
                     if (dragged != null) {
                         val (pc, pr) = snappedCell(dragged)
                         Box(
@@ -1870,11 +1931,34 @@ fun StartScreen(
                     tiles.forEachIndexed { index, tile ->
                         key(tile.key) {
                             val isDragged = tile.key == dragKey
-                            val base = cellOffset(tile.col, tile.row)
-                            val shown = if (isDragged) dragVisual else base
+                            val previewPos = previewPositions[tile.key]
+                            val base = if (previewPos != null && !isDragged) {
+                                cellOffset(previewPos.first, previewPos.second)
+                            } else {
+                                cellOffset(tile.col, tile.row)
+                            }
+                            // Existing tiles glide aside (and back) as the
+                            // dragged tile hovers over them. The state is
+                            // read inside the offset lambda (layout phase),
+                            // so the animation does not recompose the tile.
+                            // The dragged tile itself follows the finger
+                            // directly, with no animation lag.
+                            val animatedBase = animateOffsetAsState(
+                                targetValue = base,
+                                animationSpec = tween(
+                                    durationMillis = 180,
+                                    easing = FastOutSlowInEasing
+                                ),
+                                label = "tileDodge"
+                            )
                             Box(
                                 Modifier
                                     .offset {
+                                        val shown = if (isDragged) {
+                                            dragVisual
+                                        } else {
+                                            animatedBase.value
+                                        }
                                         IntOffset(
                                             shown.x.roundToInt(),
                                             shown.y.roundToInt()
