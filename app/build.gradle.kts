@@ -64,8 +64,8 @@ android {
         applicationId = "app.tilestart"
         minSdk = 30
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 100
+        versionName = "1.0.0"
     }
 
     signingConfigs {
@@ -75,6 +75,20 @@ android {
             keyAlias = "tilestart"
             keyPassword = "tilestart"
         }
+        // Release signing for the Solana dApp Store. The keystore and
+        // passwords come from the environment (GitHub Actions secrets)
+        // and are never committed. Without them the release build is
+        // left unsigned on purpose, so a debug-signed APK can never
+        // be submitted by mistake.
+        create("release") {
+            val keystorePath = System.getenv("KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
@@ -83,6 +97,9 @@ android {
         }
         release {
             isMinifyEnabled = false
+            if (!System.getenv("KEYSTORE_PATH").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
