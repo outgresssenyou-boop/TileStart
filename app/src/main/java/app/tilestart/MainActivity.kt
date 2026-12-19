@@ -31,6 +31,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -941,7 +942,8 @@ fun TileStartApp() {
                             persist()
                             showAppList = false
                         },
-                        bottomPadding = 96.dp
+                        // Clear of the dock and its tap dead zone.
+                        bottomPadding = 112.dp
                     )
                 },
                 onAddWidget = {
@@ -1152,7 +1154,8 @@ fun DockButton(
         Modifier
             .size(52.dp)
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            // Dimmed = locked out: no click, no ripple.
+            .clickable(enabled = !dimmed, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Canvas(Modifier.size(26.dp)) {
@@ -1645,6 +1648,26 @@ fun StartScreen(
     // Locking (from settings) also drops edit mode immediately.
     LaunchedEffect(locked) {
         if (locked) editMode = false
+    }
+
+    // App list slide: 0 = fully open, 1 = slid below the screen.
+    // The list stays composed while it slides down (mounted flag),
+    // then leaves composition. The slide value is read only inside
+    // graphicsLayer (draw phase), so animating it does not
+    // recompose the tile grid underneath.
+    var appListMounted by remember { mutableStateOf(false) }
+    val appListSlide = animateFloatAsState(
+        targetValue = if (showAppList) 0f else 1f,
+        animationSpec = tween(280, easing = FastOutSlowInEasing),
+        label = "appListSlide"
+    )
+    LaunchedEffect(showAppList) {
+        if (showAppList) {
+            appListMounted = true
+        } else if (appListMounted) {
+            delay(280)
+            appListMounted = false
+        }
     }
 
     // Device tilt (accelerometer), calibrated to the first reading and
@@ -2660,8 +2683,42 @@ fun StartScreen(
         }
         // All-apps list overlay: above the tile grid, below the dock,
         // so the dock stays visible and tappable while it is open.
-        if (showAppList) {
-            appListContent()
+        // Slides up from the bottom on open and back down on close
+        // (dock toggle and Back both just flip showAppList).
+        if (appListMounted) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = appListSlide.value * size.height
+                    }
+            ) {
+                appListContent()
+                // Dead zone around the dock: rows scrolling under
+                // or beside the dock must not take taps meant for
+                // the dock buttons. The dock itself is drawn after
+                // (above) this overlay, so its buttons still work.
+                // While closing, the whole sliding list is inert.
+                val deadZone = if (showAppList) {
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(104.dp)
+                } else {
+                    Modifier.fillMaxSize()
+                }
+                Box(
+                    deadZone.pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent().changes.forEach {
+                                    it.consume()
+                                }
+                            }
+                        }
+                    }
+                )
+            }
         }
         // Bottom dock: replaces the old text header.
         Row(
@@ -2683,7 +2740,12 @@ fun StartScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             DockButton(kind = 0, editActive = false, onClick = onToggleApps)
-            DockButton(kind = 1, editActive = false, onClick = onAddWidget)
+            DockButton(
+                kind = 1,
+                editActive = false,
+                dimmed = locked,
+                onClick = { if (!locked) onAddWidget() }
+            )
             DockButton(
                 kind = 3,
                 editActive = editMode,
