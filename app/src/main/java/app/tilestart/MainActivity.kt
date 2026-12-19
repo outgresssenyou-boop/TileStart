@@ -1926,7 +1926,11 @@ fun StartScreen(
                 var head = 0
                 var iterations = 0
                 while (head < queue.size) {
-                    val pusher = tiles.first { it.key == queue[head++] }
+                    // Take the key out first: head++ inside the
+                    // first{} predicate would run once per tile
+                    // scanned and run past the end of the queue.
+                    val pusherKey = queue[head++]
+                    val pusher = tiles.first { it.key == pusherKey }
                     for (t in tiles) {
                         if (t.key == pusher.key) continue
                         var pushedHere = false
