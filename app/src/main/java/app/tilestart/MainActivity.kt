@@ -1616,8 +1616,14 @@ fun StartScreen(
         flipKey = tile.key
         val (totalMs, launchAt) = when (launchEffect) {
             EFFECT_SINGLE -> 260 to 0.7f
-            EFFECT_FADE -> 320 to 0.5f
+            // Fade & zoom runs longer than the others: at 320 ms
+            // each tile's share of the cascade was over before
+            // the shrink/fade registered. Launch a bit past
+            // halfway so the effect is visible before the app
+            // takes over.
+            EFFECT_FADE -> 500 to 0.6f
             EFFECT_SLIDE -> 360 to 0.5f
+            EFFECT_WP -> 520 to 0.55f
             else -> 550 to 0.5f // EFFECT_TURNSTILE
         }
         flipJob = flipScope.launch {
@@ -2387,7 +2393,38 @@ fun StartScreen(
                                         } else {
                                             animatedBase.value
                                         }
-                                        translationX = shown.x
+                                        // Windows Phone style: every
+                                        // tile escapes off the left
+                                        // edge, left columns first
+                                        // with a slight row stagger.
+                                        // Applied to the whole tile
+                                        // (face, frost, silhouette,
+                                        // widget) here, outside the
+                                        // clipped face box, so tiles
+                                        // really leave the screen
+                                        // instead of wiping inside
+                                        // their own cell. flip is
+                                        // read in the draw phase.
+                                        val escapeX =
+                                            if (launchEffect == EFFECT_WP) {
+                                                val delayFrac = (
+                                                    tile.col * 0.05f +
+                                                        tile.row * 0.02f
+                                                    ).coerceAtMost(0.35f)
+                                                val p = (
+                                                    (flip.value - delayFrac) /
+                                                        0.65f
+                                                    ).coerceIn(0f, 1f)
+                                                p * (
+                                                    (tile.col +
+                                                        tile.size.colSpan) *
+                                                        (cellPx + gapPx) +
+                                                        padPx
+                                                    )
+                                            } else {
+                                                0f
+                                            }
+                                        translationX = shown.x - escapeX
                                         translationY = shown.y
                                     }
                                     .size(tileWidth(tile.size), tileHeight(tile.size))
@@ -2889,13 +2926,27 @@ fun Modifier.launchEffectLayer(
             cameraDistance = 14f * density
         }
         EFFECT_FADE -> {
-            scaleX = 1f - cascadeP * 0.15f
-            scaleY = 1f - cascadeP * 0.15f
-            alpha = 1f - cascadeP
+            // Gentler stagger and a wider per-tile window than
+            // the shared cascade (which gave each tile only
+            // half the total time), plus a deeper shrink, so
+            // the zoom actually reads. The last tile still
+            // finishes exactly at progress = 1.
+            val fadeP = ((progress - delayFrac * 0.5f) / 0.75f)
+                .coerceIn(0f, 1f)
+            scaleX = 1f - fadeP * 0.3f
+            scaleY = 1f - fadeP * 0.3f
+            alpha = (1f - fadeP * 1.1f).coerceAtLeast(0f)
         }
         EFFECT_SLIDE -> {
             translationX = -cascadeP * (size.width + 32f)
             alpha = 1f - cascadeP * 0.4f
+        }
+        EFFECT_WP -> {
+            // Identity here: the whole tile (including this face)
+            // is translated off the left edge by the outer tile
+            // box in StartScreen, which knows the tile's column
+            // and the cell size. Translating the face as well
+            // would double the movement and clip inside the cell.
         }
         else -> {
             // EFFECT_TURNSTILE: the original cascade flip.

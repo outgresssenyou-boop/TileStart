@@ -111,13 +111,16 @@ const val EFFECT_SINGLE = 1
 const val EFFECT_FADE = 2
 const val EFFECT_SLIDE = 3
 const val EFFECT_NONE = 4
+// Appended after EFFECT_NONE so stored values keep their meaning.
+const val EFFECT_WP = 5
 
 val LaunchEffectLabels = listOf(
     "ターンイル",
     "シングルフリップ",
     "フェード＆ズーム",
     "スライド",
-    "なし"
+    "なし",
+    "左へ逃げる"
 )
 
 /** Names for [TilePalette] entries, used by .tile definition files. */
