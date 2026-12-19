@@ -99,6 +99,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clip
@@ -2394,36 +2395,50 @@ fun StartScreen(
                                             animatedBase.value
                                         }
                                         // Windows Phone style: every
-                                        // tile escapes off the left
-                                        // edge, left columns first
-                                        // with a slight row stagger.
-                                        // Applied to the whole tile
-                                        // (face, frost, silhouette,
-                                        // widget) here, outside the
-                                        // clipped face box, so tiles
-                                        // really leave the screen
-                                        // instead of wiping inside
-                                        // their own cell. flip is
-                                        // read in the draw phase.
-                                        val escapeX =
-                                            if (launchEffect == EFFECT_WP) {
-                                                val delayFrac = (
-                                                    tile.col * 0.05f +
-                                                        tile.row * 0.02f
-                                                    ).coerceAtMost(0.35f)
-                                                val p = (
-                                                    (flip.value - delayFrac) /
-                                                        0.65f
-                                                    ).coerceIn(0f, 1f)
-                                                p * (
-                                                    (tile.col +
-                                                        tile.size.colSpan) *
-                                                        (cellPx + gapPx) +
-                                                        padPx
-                                                    )
-                                            } else {
-                                                0f
-                                            }
+                                        // tile flips around its left
+                                        // edge while escaping off
+                                        // the left of the screen,
+                                        // left columns first with a
+                                        // slight row stagger. The
+                                        // flip is what sets it apart
+                                        // from the plain slide: the
+                                        // right side folds away as
+                                        // the tile leaves, like the
+                                        // WP start screen turnstile
+                                        // exit. Applied to the whole
+                                        // tile (face, frost,
+                                        // silhouette, widget) here,
+                                        // outside the clipped face
+                                        // box, so tiles really leave
+                                        // the screen instead of
+                                        // wiping inside their own
+                                        // cell. flip is read in the
+                                        // draw phase.
+                                        var escapeX = 0f
+                                        if (launchEffect == EFFECT_WP) {
+                                            val delayFrac = (
+                                                tile.col * 0.05f +
+                                                    tile.row * 0.02f
+                                                ).coerceAtMost(0.35f)
+                                            val p = (
+                                                (flip.value - delayFrac) /
+                                                    0.65f
+                                                ).coerceIn(0f, 1f)
+                                            escapeX = p * (
+                                                (tile.col +
+                                                    tile.size.colSpan) *
+                                                    (cellPx + gapPx) +
+                                                    padPx
+                                                )
+                                            // Pivot on the left edge
+                                            // and fold the right side
+                                            // away as it escapes.
+                                            transformOrigin =
+                                                TransformOrigin(0f, 0.5f)
+                                            rotationY = p * 80f
+                                            cameraDistance = 14f * this.density
+                                            alpha = 1f - p * 0.25f
+                                        }
                                         translationX = shown.x - escapeX
                                         translationY = shown.y
                                     }
