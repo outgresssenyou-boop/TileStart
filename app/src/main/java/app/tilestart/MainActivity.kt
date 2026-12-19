@@ -2337,10 +2337,10 @@ fun StartScreen(
                                             .graphicsLayer {
                                                 translationX =
                                                     -tiltYState.floatValue *
-                                                        0.8f * density
+                                                        0.8f * density.density
                                                 translationY =
                                                     tiltXState.floatValue *
-                                                        0.8f * density
+                                                        0.8f * density.density
                                             }
                                             .background(
                                                 baseColor.copy(
