@@ -141,6 +141,18 @@ import java.time.LocalDateTime
 import org.json.JSONObject
 import java.time.format.DateTimeFormatter
 
+/**
+ * Dodge-slide animation spec, hoisted to a single stable instance.
+ * Creating a fresh tween on every recomposition hands
+ * animateOffsetAsState a new spec mid-flight; reusing one instance
+ * keeps the running animation's timing untouched when only the
+ * target cell changes.
+ */
+private val DodgeAnimationSpec = tween<Offset>(
+    durationMillis = 280,
+    easing = FastOutSlowInEasing
+)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -154,6 +166,7 @@ class MainActivity : ComponentActivity() {
                 android.graphics.Color.TRANSPARENT
             )
         )
+        requestMaxRefreshRate()
         setContent { TileStartApp() }
     }
 
@@ -175,6 +188,30 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val REQUEST_CONFIGURE_WIDGET = 9001
+    }
+
+    /**
+     * Ask the display for its highest refresh rate (at the current
+     * resolution) so drag/dodge animations render at the panel's
+     * full rate instead of a 60 Hz cap. This is only a hint: the
+     * system may still drop the rate for battery/thermal reasons,
+     * and on a 60 Hz panel it changes nothing. minSdk is 30, so
+     * Activity.getDisplay() and Display.getSupportedModes() are
+     * always available; no version guard needed.
+     */
+    private fun requestMaxRefreshRate() {
+        val display = display ?: return
+        val current = display.mode
+        val maxRate = display.supportedModes
+            .filter {
+                it.physicalWidth == current.physicalWidth &&
+                    it.physicalHeight == current.physicalHeight
+            }
+            .maxOfOrNull { it.refreshRate } ?: return
+        if (maxRate <= current.refreshRate) return
+        val attrs = window.attributes
+        attrs.preferredRefreshRate = maxRate
+        window.attributes = attrs
     }
 }
 
@@ -2177,11 +2214,20 @@ fun StartScreen(
                     // Drop preview: where the dragged tile will land, and
                     // where existing tiles dodge to while it hovers.
                     val dragged = dragKey?.let { currentTile(it) }
-                    val previewPositions = dragged?.let {
-                        dragPreviewPositions(it)
-                    } ?: emptyMap()
+                    // Remembered on the inputs that can change the
+                    // outcome (dragged tile, snapped cell, layout),
+                    // so unrelated recompositions during a drag do
+                    // not rerun the proposal search for every tile.
+                    val previewPositions = remember(
+                        dragged?.key, snapCol, snapRow, tiles
+                    ) {
+                        dragged?.let { dragPreviewPositions(it) }
+                            ?: emptyMap()
+                    }
                     if (dragged != null) {
-                        val (pc, pr) = effectiveCell(dragged)
+                        val (pc, pr) = remember(
+                            dragged.key, snapCol, snapRow, tiles
+                        ) { effectiveCell(dragged) }
                         Box(
                             Modifier
                                 .offset(
@@ -2224,24 +2270,26 @@ fun StartScreen(
                             // follows the finger directly, with no lag.
                             val animatedBase = animateOffsetAsState(
                                 targetValue = base,
-                                animationSpec = tween(
-                                    durationMillis = 280,
-                                    easing = FastOutSlowInEasing
-                                ),
+                                animationSpec = DodgeAnimationSpec,
                                 label = "tileDodge"
                             )
                             Box(
                                 Modifier
-                                    .offset {
+                                    // Translation in the draw phase
+                                    // (graphicsLayer), not offset in
+                                    // the layout phase: animation
+                                    // frames move the tile without
+                                    // relayout, and the animated /
+                                    // drag state is read only here,
+                                    // so neither recomposes the tile.
+                                    .graphicsLayer {
                                         val shown = if (isDragged) {
                                             dragVisual
                                         } else {
                                             animatedBase.value
                                         }
-                                        IntOffset(
-                                            shown.x.roundToInt(),
-                                            shown.y.roundToInt()
-                                        )
+                                        translationX = shown.x
+                                        translationY = shown.y
                                     }
                                     .size(tileWidth(tile.size), tileHeight(tile.size))
                                     .zIndex(if (isDragged) 2f else 0f)
@@ -2264,7 +2312,7 @@ fun StartScreen(
                                             tile = tile,
                                             hazeState = hazeState,
                                             modifier = Modifier.fillMaxSize(),
-                                            flipProgress = flip.value,
+                                            flipProgress = flip,
                                             effect = launchEffect,
                                             isFlipTarget = tile.key == flipKey,
                                             index = index
@@ -2286,13 +2334,13 @@ fun StartScreen(
                                     Box(
                                         Modifier
                                             .fillMaxSize()
-                                            .offset {
-                                                IntOffset(
-                                                    (-tiltYState.floatValue * 0.8f)
-                                                        .dp.roundToPx(),
-                                                    (tiltXState.floatValue * 0.8f)
-                                                        .dp.roundToPx()
-                                                )
+                                            .graphicsLayer {
+                                                translationX =
+                                                    -tiltYState.floatValue *
+                                                        0.8f * density
+                                                translationY =
+                                                    tiltXState.floatValue *
+                                                        0.8f * density
                                             }
                                             .background(
                                                 baseColor.copy(
@@ -2443,7 +2491,7 @@ fun StartScreen(
                                             tile = tile,
                                             def = customDefs[tile.pkg],
                                             index = index,
-                                            flipProgress = flip.value,
+                                            flipProgress = flip,
                                             effect = launchEffect,
                                             isFlipTarget = tile.key == flipKey,
                                             onClick = {
@@ -2510,7 +2558,7 @@ fun StartScreen(
                                                 tile = tile,
                                                 app = app,
                                                 index = index,
-                                                flipProgress = flip.value,
+                                                flipProgress = flip,
                                                 effect = launchEffect,
                                                 isFlipTarget = tile.key == flipKey,
                                                 onClick = {
@@ -2605,7 +2653,7 @@ fun FrostLayer(
     tile: TileItem,
     hazeState: HazeState,
     modifier: Modifier = Modifier,
-    flipProgress: Float = 0f,
+    flipProgress: State<Float>,
     effect: Int = EFFECT_TURNSTILE,
     isFlipTarget: Boolean = false,
     index: Int = 0
@@ -2626,17 +2674,13 @@ fun FrostLayer(
             noiseFactor(0.08f)
         }
     }
-    // Same per-tile stagger TileView computes, so the plate's launch
-    // effect stays in lockstep with the face's.
-    val delayFrac = ((index % 6) * 0.05f + (index / 6) * 0.02f).coerceAtMost(0.5f)
-    val cascadeP = ((flipProgress - delayFrac) / 0.5f).coerceIn(0f, 1f)
     Box(
         modifier
             // Launch effect, applied to the whole plate (shadow, blur
             // and frame included) so it moves with the TileView face.
             // Identity while flipProgress = 0, which keeps the tilt
             // behaviour below untouched.
-            .launchEffectLayer(effect, flipProgress, cascadeP, isFlipTarget)
+            .launchEffectLayer(effect, flipProgress, index, isFlipTarget)
             // Static drop shadow: glass tiles have no fake-thickness
             // silhouette behind them (see StartScreen), so without a
             // shadow the frost plate floats and only the icon seems
@@ -2682,20 +2726,28 @@ fun FrostLayer(
 /**
  * Launch-effect transform shared by the tile face (TileView) and, in
  * glass mode, the frost plate behind it (FrostLayer), so both layers
- * animate as one. [cascadeP] is the caller's per-tile staggered
- * progress; EFFECT_SINGLE ignores it and flips only the tapped tile
- * with the raw [flipProgress]. At flipProgress = 0 every branch is
+ * animate as one. The per-tile staggered progress is derived from
+ * [index] inside the layer; EFFECT_SINGLE ignores it and flips only
+ * the tapped tile with the raw progress. At progress = 0 every
+ * branch is
  * the identity transform.
  */
 fun Modifier.launchEffectLayer(
     effect: Int,
-    flipProgress: Float,
-    cascadeP: Float,
+    flipProgress: State<Float>,
+    index: Int,
     isFlipTarget: Boolean
 ): Modifier = graphicsLayer {
+    // Read in the draw phase: the launch animation then moves tiles
+    // without recomposing them every frame. The per-tile stagger is
+    // derived here from the index, as callers used to compute it.
+    val progress = flipProgress.value
+    val delayFrac = ((index % 6) * 0.05f + (index / 6) * 0.02f)
+        .coerceAtMost(0.5f)
+    val cascadeP = ((progress - delayFrac) / 0.5f).coerceIn(0f, 1f)
     when (effect) {
         EFFECT_SINGLE -> if (isFlipTarget) {
-            rotationY = flipProgress * 90f
+            rotationY = progress * 90f
             cameraDistance = 14f * density
         }
         EFFECT_FADE -> {
@@ -2721,7 +2773,7 @@ fun TileView(
     tile: TileItem,
     app: AppInfo,
     index: Int,
-    flipProgress: Float,
+    flipProgress: State<Float>,
     effect: Int = EFFECT_TURNSTILE,
     isFlipTarget: Boolean = false,
     onClick: () -> Unit,
@@ -2754,12 +2806,9 @@ fun TileView(
             noiseFactor(0.08f)
         }
     }
-    // Per-tile stagger: columns sweep first, rows follow slightly.
-    val delayFrac = ((index % 6) * 0.05f + (index / 6) * 0.02f).coerceAtMost(0.5f)
-    val cascadeP = ((flipProgress - delayFrac) / 0.5f).coerceIn(0f, 1f)
     Box(
         modifier
-            .launchEffectLayer(effect, flipProgress, cascadeP, isFlipTarget)
+            .launchEffectLayer(effect, flipProgress, index, isFlipTarget)
             .then(
                 when {
                     // External frost: the caller draws FrostLayer behind
@@ -3162,7 +3211,7 @@ fun CustomTileView(
     tile: TileItem,
     def: CustomTileDef?,
     index: Int,
-    flipProgress: Float,
+    flipProgress: State<Float>,
     effect: Int = EFFECT_TURNSTILE,
     isFlipTarget: Boolean = false,
     onClick: () -> Unit,
@@ -3173,11 +3222,9 @@ fun CustomTileView(
     externalFrost: Boolean = false
 ) {
     val bg = Color(TilePalette[tile.colorIndex % TilePalette.size])
-    val delayFrac = ((index % 6) * 0.05f + (index / 6) * 0.02f).coerceAtMost(0.5f)
-    val cascadeP = ((flipProgress - delayFrac) / 0.5f).coerceIn(0f, 1f)
     BoxWithConstraints(
         modifier
-            .launchEffectLayer(effect, flipProgress, cascadeP, isFlipTarget)
+            .launchEffectLayer(effect, flipProgress, index, isFlipTarget)
             .then(
                 if (externalFrost) Modifier else Modifier.background(bg)
             )
