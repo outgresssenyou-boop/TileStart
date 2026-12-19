@@ -1865,14 +1865,26 @@ fun StartScreen(
             }
 
             // Compute where tiles would end up if the dragged tile were
-            // dropped at (tc, tr): tiles overlapped by the drop target are
-            // shoved in the drag direction, cascading into further tiles.
-            // Returns the proposed positions (dragged tile included), or
-            // null when the result would be inconsistent (out of bounds,
-            // overlapping, or nothing to shove). Pure: changes nothing, so
+            // dropped at (tc, tr): tiles overlapped by the drop target
+            // are pushed one cell at a time in the drag direction
+            // (sign of dc/dr, both components when diagonal), and a
+            // tile pushed into a further tile pushes that one a cell
+            // too, chaining until no overlap remains. Pushing a cell
+            // at a time (instead of shoving by the whole drag
+            // distance at once) keeps each dodge as small as the
+            // overlap requires: tiles in the drag direction shuffle
+            // aside in a chain rather than one tile flying the full
+            // drag distance or the proposal failing out of bounds.
+            // When the chain cannot resolve (it would leave the
+            // grid), relocate below still gets its chance to slide
+            // a wide tile to a nearby free spot. Returns the proposed
+            // positions (dragged tile included), or null when the
+            // chain would leave the grid, nothing is pushed, or the
+            // result would still overlap. Pure: changes nothing, so
             // the same calculation drives both the live drag preview
-            // (tiles visibly dodging out of the way) and the drop itself,
-            // keeping what you see while dragging equal to what lands.
+            // (tiles visibly dodging out of the way) and the drop
+            // itself, keeping what you see while dragging equal to
+            // what lands.
             fun pushProposal(
                 dragged: TileItem,
                 tc: Int,
@@ -1880,44 +1892,90 @@ fun StartScreen(
                 dc: Int,
                 dr: Int
             ): Map<String, Pair<Int, Int>>? {
-                val proposed = mutableMapOf<String, Pair<Int, Int>>()
-                proposed[dragged.key] = tc to tr
-                fun posOf(t: TileItem): Pair<Int, Int> =
-                    proposed[t.key] ?: (t.col to t.row)
-                var changed = true
-                while (changed) {
-                    changed = false
+                if (dc == 0 && dr == 0) return null
+                val stepCol = when {
+                    dc > 0 -> 1
+                    dc < 0 -> -1
+                    else -> 0
+                }
+                val stepRow = when {
+                    dr > 0 -> 1
+                    dr < 0 -> -1
+                    else -> 0
+                }
+                val positions = tiles.associate {
+                    it.key to (it.col to it.row)
+                }.toMutableMap()
+                positions[dragged.key] = tc to tr
+                // Chain of pushers, starting with the dragged tile:
+                // a pusher pushes every tile overlapping it one
+                // cell at a time until that tile clears it, and
+                // each pushed tile becomes a pusher in turn, so
+                // tiles further along the drag direction shuffle
+                // aside in sequence. Processing one pusher at a
+                // time matters: scanning for any overlap with any
+                // moved tile instead lets a pushed tile shove its
+                // own pusher further along, inflating the chain.
+                // Every push moves a tile further along the step
+                // direction, so the chain must end: columns are
+                // bounded by the grid, rows by the top edge or by
+                // passing below every other tile. The iteration
+                // cap is only a safety net.
+                val moved = mutableSetOf(dragged.key)
+                val queue = mutableListOf(dragged.key)
+                var head = 0
+                var iterations = 0
+                while (head < queue.size) {
+                    val pusher = tiles.first { it.key == queue[head++] }
                     for (t in tiles) {
-                        if (t.key in proposed) continue
-                        val hit = tiles.any { u ->
-                            u.key != t.key && u.key in proposed &&
-                                rectsOverlap(
-                                    t.col, t.row, t.size,
-                                    posOf(u).first, posOf(u).second, u.size
-                                )
+                        if (t.key == pusher.key) continue
+                        var pushedHere = false
+                        while (rectsOverlap(
+                                positions.getValue(t.key).first,
+                                positions.getValue(t.key).second,
+                                t.size,
+                                positions.getValue(pusher.key).first,
+                                positions.getValue(pusher.key).second,
+                                pusher.size
+                            )
+                        ) {
+                            if (++iterations > 1024) return null
+                            val (c, r) = positions.getValue(t.key)
+                            val nextCol = c + stepCol
+                            val nextRow = r + stepRow
+                            if (nextCol < 0 || nextRow < 0 ||
+                                nextCol + t.size.colSpan > 6
+                            ) {
+                                return null
+                            }
+                            positions[t.key] = nextCol to nextRow
+                            moved += t.key
+                            pushedHere = true
                         }
-                        if (hit) {
-                            proposed[t.key] = (t.col + dc) to (t.row + dr)
-                            changed = true
-                        }
+                        // A tile pushed again by a later pusher
+                        // must chain again from its new position,
+                        // so enqueue on every push, duplicates
+                        // included; each entry is paid for by at
+                        // least one push under the cap above.
+                        if (pushedHere) queue += t.key
                     }
                 }
-                if (proposed.size <= 1) return null
+                if (moved.size <= 1) return null
                 for (t in tiles) {
-                    val (c, r) = posOf(t)
+                    val (c, r) = positions.getValue(t.key)
                     if (c < 0 || r < 0 || c + t.size.colSpan > 6) return null
                 }
                 for (a in tiles) {
-                    val (ac, ar) = posOf(a)
+                    val (ac, ar) = positions.getValue(a.key)
                     for (b in tiles) {
                         if (b.key <= a.key) continue
-                        val (bc, br) = posOf(b)
+                        val (bc, br) = positions.getValue(b.key)
                         if (rectsOverlap(ac, ar, a.size, bc, br, b.size)) {
                             return null
                         }
                     }
                 }
-                return proposed
+                return positions.filterKeys { it in moved }
             }
 
             // Single-tile swap proposal: the one overlapped tile
@@ -1959,21 +2017,21 @@ fun StartScreen(
                 )
             }
 
-            // Relocate proposal: overlapped tiles escape to the
-            // nearest free area, preferring spots toward the
-            // dragged tile's start cell. This exists for large
-            // widget tiles, which shift/push/swap cannot move
-            // without overlap, so it only fires when a widget is
-            // involved (dragged or overlapped). Between normal
-            // tiles it must not fire: at in-between cells where
-            // shift/push fail, it used to fling the overlapped
-            // neighbour to the nearest free area far away
-            // (a b c, c onto b sending b across the screen)
-            // instead of letting effectiveCell settle on the
-            // neighbouring valid cell. The escape distance is
-            // also capped, so even a widget only dodges nearby;
-            // if no spot fits within the cap, the drop falls
-            // back to the nearest cell with a valid outcome.
+            // Relocate proposal: overlapped wide-or-larger tiles
+            // escape to the nearest free area, preferring spots
+            // toward the dragged tile's start cell. This exists
+            // for large tiles (wide widgets, wide custom tiles
+            // like date/weather), which shift/push/swap often
+            // cannot move without overlap. It must not fire for
+            // small tiles: at in-between cells where shift/push
+            // fail, it used to fling the overlapped neighbour to
+            // the nearest free area far away (a b c, c onto b
+            // sending b across the screen) instead of letting
+            // effectiveCell settle on the neighbouring valid
+            // cell. The escape distance is capped at 3 cells so
+            // the tile slides aside rather than teleporting; if
+            // no spot fits within the cap, the drop falls back
+            // to the nearest cell with a valid outcome.
             fun relocateProposal(
                 dragged: TileItem,
                 tc: Int,
@@ -1983,9 +2041,14 @@ fun StartScreen(
                     it.key != dragged.key && it.overlaps(tc, tr, dragged.size)
                 }
                 if (overlapped.isEmpty()) return null
-                if (dragged.kind != TileKind.WIDGET &&
-                    overlapped.none { it.kind == TileKind.WIDGET }
-                ) {
+                // Only wide-or-larger overlapped tiles relocate,
+                // whatever their kind (app / custom / widget):
+                // a wide date or weather tile dodges like a wide
+                // widget. Small tiles never relocate, so dragging
+                // a large tile onto small ones cannot send them
+                // flying, and small-on-small keeps the plain
+                // sequential-shift behaviour.
+                if (overlapped.any { it.size.colSpan < 4 }) {
                     return null
                 }
                 val proposed = mutableMapOf(dragged.key to (tc to tr))
@@ -2005,11 +2068,12 @@ fun StartScreen(
                 for (t in overlapped) {
                     var best: Pair<Int, Int>? = null
                     var bestScore = Int.MAX_VALUE
-                    // Manhattan cap on the escape distance: a
-                    // large widget may need to move by roughly
-                    // its own span to clear the dragged tile,
-                    // but never across the whole screen.
-                    val maxDist = t.size.colSpan + t.size.rowSpan + 2
+                    // Manhattan cap on the escape distance: at
+                    // most 3 cells, so the tile visibly slides
+                    // aside instead of teleporting across the
+                    // screen. No free spot within the cap means
+                    // no relocate; the tile stays put.
+                    val maxDist = 3
                     val maxRow = t.row + maxDist
                     for (r in maxOf(0, t.row - maxDist)..maxRow) {
                         for (c in 0..(6 - t.size.colSpan)) {
@@ -2035,7 +2099,8 @@ fun StartScreen(
             // Outcome of dropping at (tc, tr): the changed positions
             // (empty when the area is free or it is the start cell),
             // or null when no overlap-free layout exists there.
-            // Sequential shift first, then push, then single swap.
+            // Sequential shift first, then chain push, then
+            // relocate, then single swap.
             fun outcomeProposal(
                 dragged: TileItem,
                 tc: Int,
