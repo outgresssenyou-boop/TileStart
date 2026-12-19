@@ -1922,6 +1922,62 @@ fun StartScreen(
                 )
             }
 
+            // Relocate proposal: overlapped tiles (typically large
+            // widget tiles, which shift/push/swap cannot move
+            // without overlap) escape to the nearest free area,
+            // preferring spots toward the dragged tile's start
+            // cell. This keeps widgets inside the dodge preview
+            // and animation like normal tiles instead of leaving
+            // them immovable while the dragged tile overlaps them.
+            fun relocateProposal(
+                dragged: TileItem,
+                tc: Int,
+                tr: Int
+            ): Map<String, Pair<Int, Int>>? {
+                val overlapped = tiles.filter {
+                    it.key != dragged.key && it.overlaps(tc, tr, dragged.size)
+                }
+                if (overlapped.isEmpty()) return null
+                val proposed = mutableMapOf(dragged.key to (tc to tr))
+                fun posOf(t: TileItem): Pair<Int, Int> =
+                    proposed[t.key] ?: (t.col to t.row)
+                fun freeAt(t: TileItem, c: Int, r: Int): Boolean {
+                    if (c < 0 || r < 0 || c + t.size.colSpan > 6) {
+                        return false
+                    }
+                    return tiles.none { u ->
+                        u.key != t.key && rectsOverlap(
+                            c, r, t.size,
+                            posOf(u).first, posOf(u).second, u.size
+                        )
+                    }
+                }
+                for (t in overlapped) {
+                    var best: Pair<Int, Int>? = null
+                    var bestScore = Int.MAX_VALUE
+                    val maxRow = (tiles.maxOfOrNull {
+                        it.row + it.size.rowSpan
+                    } ?: 0) + t.size.rowSpan + 2
+                    for (r in 0..maxRow) {
+                        for (c in 0..(6 - t.size.colSpan)) {
+                            if (c == t.col && r == t.row) continue
+                            if (!freeAt(t, c, r)) continue
+                            val dist = abs(c - t.col) + abs(r - t.row)
+                            val towardStart =
+                                abs(c - dragStartCol) + abs(r - dragStartRow)
+                            val score = dist * 4 + towardStart
+                            if (score < bestScore) {
+                                bestScore = score
+                                best = c to r
+                            }
+                        }
+                    }
+                    val spot = best ?: return null
+                    proposed[t.key] = spot
+                }
+                return proposed
+            }
+
             // Outcome of dropping at (tc, tr): the changed positions
             // (empty when the area is free or it is the start cell),
             // or null when no overlap-free layout exists there.
@@ -1942,6 +1998,7 @@ fun StartScreen(
                         dragged, tc, tr,
                         tc - dragStartCol, tr - dragStartRow
                     )
+                    ?: relocateProposal(dragged, tc, tr)
                     ?: swapProposal(dragged, tc, tr)
             }
 
@@ -2151,7 +2208,7 @@ fun StartScreen(
                             val animatedBase = animateOffsetAsState(
                                 targetValue = base,
                                 animationSpec = tween(
-                                    durationMillis = 220,
+                                    durationMillis = 280,
                                     easing = FastOutSlowInEasing
                                 ),
                                 label = "tileDodge"
