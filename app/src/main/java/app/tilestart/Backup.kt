@@ -33,6 +33,7 @@ object LayoutBackup {
         val lockTiles: Boolean?,
         val tiltEnabled: Boolean?,
         val tileStyle: Int?,
+        val clearFrame: Int?,
         val launchEffect: Int?,
         /** .tile file name -> file content. */
         val customFiles: Map<String, String>
@@ -75,6 +76,7 @@ object LayoutBackup {
                 AppStore.loadTileStyle(context) == TILE_STYLE_GLASS
             )
             .put("tileStyle", AppStore.loadTileStyle(context))
+            .put("clearFrame", AppStore.loadClearFrame(context))
             .put("effect", AppStore.loadEffect(context))
         val custom = JSONObject()
         val dir = CustomTiles.dir(context)
@@ -173,6 +175,14 @@ object LayoutBackup {
                 optBool("glass")?.let {
                     if (it) TILE_STYLE_GLASS else TILE_STYLE_NORMAL
                 }
+            },
+            // Older backups have no clearFrame; null keeps the
+            // current frame color on import.
+            clearFrame = if (settings?.has("clearFrame") == true) {
+                settings.optInt("clearFrame", CLEAR_FRAME_WHITE)
+                    .coerceIn(0, ClearFrameLabels.lastIndex)
+            } else {
+                null
             },
             launchEffect = if (settings?.has("effect") == true) {
                 settings.optInt("effect", 0)

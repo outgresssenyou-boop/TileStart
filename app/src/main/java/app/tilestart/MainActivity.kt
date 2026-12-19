@@ -348,11 +348,19 @@ fun TileStartApp() {
     var showBgDialog by remember { mutableStateOf(false) }
     var tilesDragging by remember { mutableStateOf(false) }
     var lockTiles by remember { mutableStateOf(AppStore.loadLock(context)) }
+    // Hoisted so unlocking in Settings can drop straight into edit
+    // mode: unlocking is the user saying they want to touch tiles,
+    // so making them press the dock edit button afterwards is a
+    // wasted step.
+    var editMode by remember { mutableStateOf(false) }
     var tiltEnabled by remember { mutableStateOf(AppStore.loadTilt(context)) }
     var showLabels by remember { mutableStateOf(AppStore.loadShowLabels(context)) }
     var showSettings by remember { mutableStateOf(false) }
     var tileStyle by remember {
         mutableStateOf(AppStore.loadTileStyle(context))
+    }
+    var clearFrame by remember {
+        mutableStateOf(AppStore.loadClearFrame(context))
     }
     val glassMode = tileStyle == TILE_STYLE_GLASS
     var launchEffect by remember { mutableStateOf(AppStore.loadEffect(context)) }
@@ -771,6 +779,10 @@ fun TileStartApp() {
             tileStyle = it
             AppStore.saveTileStyle(context, it)
         }
+        parsed.clearFrame?.let {
+            clearFrame = it
+            AppStore.saveClearFrame(context, it)
+        }
         parsed.launchEffect?.let {
             launchEffect = it
             AppStore.saveEffect(context, it)
@@ -962,9 +974,12 @@ fun TileStartApp() {
                 },
                 onShowBackground = { showBgDialog = true },
                 locked = lockTiles,
+                editMode = editMode,
+                onEditModeChange = { editMode = it },
                 tiltEnabled = tiltEnabled,
                 showLabels = showLabels,
                 tileStyle = tileStyle,
+                clearFrame = clearFrame,
                 launchEffect = launchEffect,
                 hazeState = hazeState,
                 onShowSettings = {
@@ -987,6 +1002,10 @@ fun TileStartApp() {
             onLockChange = {
                 lockTiles = it
                 AppStore.saveLock(context, it)
+                // Unlocking means "let me touch the tiles": enter
+                // edit mode right away so home is editable on
+                // return. Locking leaves edit mode as before.
+                editMode = !it
             },
             tiltEnabled = tiltEnabled,
             onTiltChange = {
@@ -1002,6 +1021,11 @@ fun TileStartApp() {
             onTileStyleChange = {
                 tileStyle = it
                 AppStore.saveTileStyle(context, it)
+            },
+            clearFrame = clearFrame,
+            onClearFrameChange = {
+                clearFrame = it
+                AppStore.saveClearFrame(context, it)
             },
             launchEffect = launchEffect,
             onEffectChange = {
@@ -1298,6 +1322,8 @@ fun SettingsScreen(
     onShowLabelsChange: (Boolean) -> Unit,
     tileStyle: Int,
     onTileStyleChange: (Int) -> Unit,
+    clearFrame: Int,
+    onClearFrameChange: (Int) -> Unit,
     launchEffect: Int,
     onEffectChange: (Int) -> Unit,
     wallpaperStatus: String,
@@ -1342,7 +1368,8 @@ fun SettingsScreen(
                         fontSize = 16.sp
                     )
                     Text(
-                        "編集モードに入れなくなり、タイルが動かなくなります",
+                        "編集モードに入れなくなり、タイルが動かなくなります。" +
+                            "解除するとそのまま編集モードに入ります",
                         color = Color.Gray,
                         fontSize = 12.sp
                     )
@@ -1408,6 +1435,33 @@ fun SettingsScreen(
                         color = Color.White,
                         fontSize = 16.sp
                     )
+                }
+            }
+            if (tileStyle == TILE_STYLE_CLEAR) {
+                Text(
+                    "透明タイルの枠の色",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    modifier = Modifier.padding(start = 16.dp)
+                )
+                Text(
+                    "明るい背景では黒枠にすると文字も黒くなります",
+                    color = Color.Gray,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 16.dp)
+                )
+                ClearFrameLabels.forEachIndexed { index, label ->
+                    TextButton(
+                        onClick = { onClearFrameChange(index) },
+                        modifier = Modifier.padding(start = 16.dp)
+                    ) {
+                        Text(
+                            (if (index == clearFrame) "● " else "○ ") +
+                                label,
+                            color = Color.White,
+                            fontSize = 16.sp
+                        )
+                    }
                 }
             }
             Text(
@@ -1552,15 +1606,31 @@ fun StartScreen(
     onPersist: () -> Unit,
     onDraggingChanged: (Boolean) -> Unit,
     locked: Boolean,
+    editMode: Boolean,
+    onEditModeChange: (Boolean) -> Unit,
     tiltEnabled: Boolean,
     showLabels: Boolean,
     tileStyle: Int,
+    clearFrame: Int,
     launchEffect: Int,
     hazeState: HazeState,
     onShowSettings: () -> Unit
 ) {
     val glassMode = tileStyle == TILE_STYLE_GLASS
     val clearMode = tileStyle == TILE_STYLE_CLEAR
+    // Clear-mode frame and the text drawn inside it share the
+    // chosen tone: a black frame is for bright backgrounds, where
+    // white labels would wash out, so the text goes black too.
+    val clearFrameColor = if (clearFrame == CLEAR_FRAME_BLACK) {
+        Color.Black.copy(alpha = 0.55f)
+    } else {
+        Color.White.copy(alpha = 0.55f)
+    }
+    val clearContentColor = if (clearFrame == CLEAR_FRAME_BLACK) {
+        Color.Black
+    } else {
+        Color.White
+    }
     // Launch effect: on tap, tiles animate away (style depends on
     // launchEffect) and the app launches partway through the animation
     // instead of after it, so the tap feels responsive.
@@ -1661,13 +1731,14 @@ fun StartScreen(
     var snapRow by remember { mutableStateOf(0) }
     var dragDistance by remember { mutableStateOf(0f) }
     var dragStartTime by remember { mutableStateOf(0L) }
-    // Edit mode covers widget tiles with our own touch surface: many
-    // widgets swallow long-presses, so their menu cannot rely on it.
-    var editMode by remember { mutableStateOf(false) }
+    // Edit mode state is hoisted to the caller (unlocking in
+    // Settings enters it directly). It covers widget tiles with
+    // our own touch surface: many widgets swallow long-presses,
+    // so their menu cannot rely on it.
 
     // Locking (from settings) also drops edit mode immediately.
     LaunchedEffect(locked) {
-        if (locked) editMode = false
+        if (locked) onEditModeChange(false)
     }
 
     // App list slide: 0 = fully open, 1 = slid below the screen.
@@ -2668,6 +2739,12 @@ fun StartScreen(
                                             tiltXState = tiltXState,
                                             tiltYState = tiltYState,
                                             clearMode = clearMode,
+                                            clearFrameColor = clearFrameColor,
+                                            contentColor = if (clearMode) {
+                                                clearContentColor
+                                            } else {
+                                                Color.White
+                                            },
                                             externalFrost = glassMode
                                         )
                                     }
@@ -2740,6 +2817,12 @@ fun StartScreen(
                                             showLabels = showLabels,
                                                 glassMode = glassMode,
                                                 clearMode = clearMode,
+                                                clearFrameColor = clearFrameColor,
+                                                labelColor = if (clearMode) {
+                                                    clearContentColor
+                                                } else {
+                                                    Color.White
+                                                },
                                                 hazeState = hazeState,
                                                 externalFrost = glassMode
                                             )
@@ -2827,7 +2910,7 @@ fun StartScreen(
                         // From the app list, go back home first; edit
                         // mode belongs to the tile screen.
                         if (showAppList) onCloseAppList()
-                        editMode = !editMode
+                        onEditModeChange(!editMode)
                     }
                 }
             )
@@ -3000,6 +3083,8 @@ fun TileView(
     showLabels: Boolean = true,
     glassMode: Boolean = false,
     clearMode: Boolean = false,
+    clearFrameColor: Color = Color.White.copy(alpha = 0.55f),
+    labelColor: Color = Color.White,
     hazeState: HazeState? = null,
     externalFrost: Boolean = false
 ) {
@@ -3074,14 +3159,14 @@ fun TileView(
             )
         }
         if (clearMode) {
-            // Frame only: a translucent white border over the
-            // untouched background.
+            // Frame only: a translucent border (white or black,
+            // per settings) over the untouched background.
             Box(
                 Modifier
                     .fillMaxSize()
                     .border(
                         1.5.dp,
-                        Color.White.copy(alpha = 0.55f),
+                        clearFrameColor,
                         RoundedCornerShape(6.dp)
                     )
             )
@@ -3126,7 +3211,7 @@ fun TileView(
                 )
                 if (showLabels) Text(
                     app.label,
-                    color = Color.White,
+                    color = labelColor,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -3479,6 +3564,8 @@ fun CustomTileView(
     tiltXState: State<Float>? = null,
     tiltYState: State<Float>? = null,
     clearMode: Boolean = false,
+    clearFrameColor: Color = Color.White.copy(alpha = 0.55f),
+    contentColor: Color = Color.White,
     externalFrost: Boolean = false
 ) {
     val bg = Color(TilePalette[tile.colorIndex % TilePalette.size])
@@ -3503,7 +3590,7 @@ fun CustomTileView(
                     .fillMaxSize()
                     .border(
                         1.5.dp,
-                        Color.White.copy(alpha = 0.55f),
+                        clearFrameColor,
                         RoundedCornerShape(6.dp)
                     )
             )
@@ -3527,29 +3614,33 @@ fun CustomTileView(
                 def == null -> {
                     Text(
                         "定義なし",
-                        color = Color.White,
+                        color = contentColor,
                         fontSize = (13f * fontScale.coerceAtLeast(0.75f)).sp,
                         modifier = Modifier.align(Alignment.Center)
                     )
                     Text(
                         tile.pkg,
-                        color = Color.White.copy(alpha = 0.7f),
+                        color = contentColor.copy(alpha = 0.7f),
                         fontSize = 10.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.align(Alignment.BottomStart)
                     )
                 }
-                def.type == "clock" -> CustomClockContent(def, fontScale)
-                def.type == "battery" -> CustomBatteryContent(def, fontScale)
-                def.type == "date" -> CustomDateContent(def, fontScale)
-                def.type == "weather" -> CustomWeatherContent(def, fontScale)
+                def.type == "clock" ->
+                    CustomClockContent(def, fontScale, contentColor)
+                def.type == "battery" ->
+                    CustomBatteryContent(def, fontScale, contentColor)
+                def.type == "date" ->
+                    CustomDateContent(def, fontScale, contentColor)
+                def.type == "weather" ->
+                    CustomWeatherContent(def, fontScale, contentColor)
                 else -> {
                     Column(Modifier.fillMaxSize()) {
                         if (def.title.isNotEmpty()) {
                             Text(
                                 def.title,
-                                color = Color.White.copy(alpha = 0.85f),
+                                color = contentColor.copy(alpha = 0.85f),
                                 fontSize = (12f *
                                     fontScale.coerceAtLeast(0.75f)).sp,
                                 maxLines = 1,
@@ -3559,7 +3650,7 @@ fun CustomTileView(
                         }
                         Text(
                             def.body,
-                            color = Color.White,
+                            color = contentColor,
                             fontSize = (15f *
                                 fontScale.coerceAtLeast(0.8f)).sp,
                             overflow = TextOverflow.Ellipsis
@@ -3572,7 +3663,11 @@ fun CustomTileView(
 }
 
 @Composable
-private fun CustomClockContent(def: CustomTileDef, fontScale: Float = 1f) {
+private fun CustomClockContent(
+    def: CustomTileDef,
+    fontScale: Float = 1f,
+    contentColor: Color = Color.White
+) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -3585,7 +3680,7 @@ private fun CustomClockContent(def: CustomTileDef, fontScale: Float = 1f) {
         if (def.title.isNotEmpty()) {
             Text(
                 def.title,
-                color = Color.White.copy(alpha = 0.85f),
+                color = contentColor.copy(alpha = 0.85f),
                 fontSize = (12f * fontScale.coerceAtLeast(0.75f)).sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -3594,14 +3689,14 @@ private fun CustomClockContent(def: CustomTileDef, fontScale: Float = 1f) {
         Spacer(Modifier.weight(1f))
         Text(
             now.format(DateTimeFormatter.ofPattern("HH:mm")),
-            color = Color.White,
+            color = contentColor,
             fontSize = (34f * fontScale).sp,
             fontWeight = FontWeight.Light,
             maxLines = 1
         )
         Text(
             now.format(DateTimeFormatter.ofPattern("M月d日（E）")),
-            color = Color.White.copy(alpha = 0.85f),
+            color = contentColor.copy(alpha = 0.85f),
             fontSize = (12f * fontScale.coerceAtLeast(0.75f)).sp,
             maxLines = 1
         )
@@ -3609,7 +3704,11 @@ private fun CustomClockContent(def: CustomTileDef, fontScale: Float = 1f) {
 }
 
 @Composable
-private fun CustomBatteryContent(def: CustomTileDef, fontScale: Float = 1f) {
+private fun CustomBatteryContent(
+    def: CustomTileDef,
+    fontScale: Float = 1f,
+    contentColor: Color = Color.White
+) {
     val context = LocalContext.current
     var percent by remember { mutableStateOf(-1) }
     var charging by remember { mutableStateOf(false) }
@@ -3640,7 +3739,7 @@ private fun CustomBatteryContent(def: CustomTileDef, fontScale: Float = 1f) {
     Column(Modifier.fillMaxSize()) {
         Text(
             def.title.ifEmpty { "電池" },
-            color = Color.White.copy(alpha = 0.85f),
+            color = contentColor.copy(alpha = 0.85f),
             fontSize = (12f * fontScale.coerceAtLeast(0.75f)).sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -3648,7 +3747,7 @@ private fun CustomBatteryContent(def: CustomTileDef, fontScale: Float = 1f) {
         Spacer(Modifier.weight(1f))
         Text(
             if (percent >= 0) "$percent%" else "--%",
-            color = Color.White,
+            color = contentColor,
             fontSize = (30f * fontScale).sp,
             fontWeight = FontWeight.Light,
             maxLines = 1
@@ -3656,7 +3755,7 @@ private fun CustomBatteryContent(def: CustomTileDef, fontScale: Float = 1f) {
         if (charging) {
             Text(
                 "充電中",
-                color = Color.White.copy(alpha = 0.85f),
+                color = contentColor.copy(alpha = 0.85f),
                 fontSize = (11f * fontScale.coerceAtLeast(0.75f)).sp
             )
         }
@@ -3664,7 +3763,11 @@ private fun CustomBatteryContent(def: CustomTileDef, fontScale: Float = 1f) {
 }
 
 @Composable
-private fun CustomDateContent(def: CustomTileDef, fontScale: Float = 1f) {
+private fun CustomDateContent(
+    def: CustomTileDef,
+    fontScale: Float = 1f,
+    contentColor: Color = Color.White
+) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -3676,7 +3779,7 @@ private fun CustomDateContent(def: CustomTileDef, fontScale: Float = 1f) {
     Column(Modifier.fillMaxSize()) {
         Text(
             def.title.ifEmpty { "日付" },
-            color = Color.White.copy(alpha = 0.85f),
+            color = contentColor.copy(alpha = 0.85f),
             fontSize = (12f * fontScale.coerceAtLeast(0.75f)).sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -3684,14 +3787,14 @@ private fun CustomDateContent(def: CustomTileDef, fontScale: Float = 1f) {
         Spacer(Modifier.weight(1f))
         Text(
             now.format(DateTimeFormatter.ofPattern("M月d日（E）")),
-            color = Color.White,
+            color = contentColor,
             fontSize = (26f * fontScale).sp,
             fontWeight = FontWeight.Light,
             maxLines = 1
         )
         Text(
             now.format(DateTimeFormatter.ofPattern("yyyy年")),
-            color = Color.White.copy(alpha = 0.85f),
+            color = contentColor.copy(alpha = 0.85f),
             fontSize = (12f * fontScale.coerceAtLeast(0.75f)).sp,
             maxLines = 1
         )
@@ -3788,7 +3891,11 @@ private fun fetchWeather(lat: Double, lon: Double): WeatherInfo? =
     }.getOrNull()
 
 @Composable
-private fun CustomWeatherContent(def: CustomTileDef, fontScale: Float = 1f) {
+private fun CustomWeatherContent(
+    def: CustomTileDef,
+    fontScale: Float = 1f,
+    contentColor: Color = Color.White
+) {
     val key = def.lat.toString() + "," + def.lon.toString()
     var info by remember(key) {
         mutableStateOf(WeatherCache.get(key)?.second)
@@ -3821,7 +3928,7 @@ private fun CustomWeatherContent(def: CustomTileDef, fontScale: Float = 1f) {
     Column(Modifier.fillMaxSize()) {
         Text(
             def.title.ifEmpty { "天気" },
-            color = Color.White.copy(alpha = 0.85f),
+            color = contentColor.copy(alpha = 0.85f),
             fontSize = (12f * fontScale.coerceAtLeast(0.75f)).sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -3831,7 +3938,7 @@ private fun CustomWeatherContent(def: CustomTileDef, fontScale: Float = 1f) {
         if (w == null) {
             Text(
                 if (failed) "取得できません" else "取得中…",
-                color = Color.White,
+                color = contentColor,
                 fontSize = (14f * fontScale.coerceAtLeast(0.75f)).sp,
                 maxLines = 1
             )
@@ -3839,7 +3946,7 @@ private fun CustomWeatherContent(def: CustomTileDef, fontScale: Float = 1f) {
             Text(
                 w.temp.roundToInt().toString() + "° " +
                     weatherCodeLabel(w.code),
-                color = Color.White,
+                color = contentColor,
                 fontSize = (24f * fontScale).sp,
                 fontWeight = FontWeight.Light,
                 maxLines = 1,
@@ -3859,7 +3966,7 @@ private fun CustomWeatherContent(def: CustomTileDef, fontScale: Float = 1f) {
                 if (parts.isNotEmpty()) {
                     Text(
                         parts.joinToString("  "),
-                        color = Color.White.copy(alpha = 0.85f),
+                        color = contentColor.copy(alpha = 0.85f),
                         fontSize = (12f *
                             fontScale.coerceAtLeast(0.75f)).sp,
                         maxLines = 1,

@@ -119,6 +119,15 @@ const val TILE_STYLE_NORMAL = 0
 const val TILE_STYLE_GLASS = 1
 const val TILE_STYLE_CLEAR = 2
 
+/** Frame color for the clear (frame-only) style; index into labels. */
+const val CLEAR_FRAME_WHITE = 0
+const val CLEAR_FRAME_BLACK = 1
+
+val ClearFrameLabels = listOf(
+    "白",
+    "黒"
+)
+
 val TileStyleLabels = listOf(
     "通常",
     "ガラス（フロスト）",
@@ -312,6 +321,16 @@ object AppStore {
             .putInt("tile_style", value)
             .putBoolean("glass_on", value == TILE_STYLE_GLASS)
             .apply()
+    }
+
+    fun loadClearFrame(context: Context): Int =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getInt("clear_frame", CLEAR_FRAME_WHITE)
+            .coerceIn(0, ClearFrameLabels.lastIndex)
+
+    fun saveClearFrame(context: Context, value: Int) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putInt("clear_frame", value).apply()
     }
 
     fun loadEffect(context: Context): Int =
