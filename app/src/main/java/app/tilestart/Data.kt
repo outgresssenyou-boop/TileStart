@@ -114,6 +114,17 @@ const val EFFECT_NONE = 4
 // Appended after EFFECT_NONE so stored values keep their meaning.
 const val EFFECT_WP = 5
 
+/** Tile surface styles (SettingsScreen); index into [TileStyleLabels]. */
+const val TILE_STYLE_NORMAL = 0
+const val TILE_STYLE_GLASS = 1
+const val TILE_STYLE_CLEAR = 2
+
+val TileStyleLabels = listOf(
+    "通常",
+    "ガラス（フロスト）",
+    "透明（枠だけ）"
+)
+
 val LaunchEffectLabels = listOf(
     "ターンイル",
     "シングルフリップ",
@@ -273,6 +284,34 @@ object AppStore {
     fun saveGlass(context: Context, value: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean("glass_on", value).apply()
+    }
+
+    /**
+     * Tile surface style. Installs from before the style choice only
+     * have the glass_on boolean; migrate it (on = glass, off =
+     * normal) until a style is saved explicitly.
+     */
+    fun loadTileStyle(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.contains("tile_style")) {
+            return prefs.getInt("tile_style", TILE_STYLE_NORMAL)
+                .coerceIn(0, TileStyleLabels.lastIndex)
+        }
+        return if (prefs.getBoolean("glass_on", false)) {
+            TILE_STYLE_GLASS
+        } else {
+            TILE_STYLE_NORMAL
+        }
+    }
+
+    fun saveTileStyle(context: Context, value: Int) {
+        // Keep glass_on in sync so a downgrade to a build that only
+        // knows the boolean still lands on the closest surface.
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putInt("tile_style", value)
+            .putBoolean("glass_on", value == TILE_STYLE_GLASS)
+            .apply()
     }
 
     fun loadEffect(context: Context): Int =

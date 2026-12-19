@@ -32,7 +32,7 @@ object LayoutBackup {
         val tiles: List<ImportTile>,
         val lockTiles: Boolean?,
         val tiltEnabled: Boolean?,
-        val glassMode: Boolean?,
+        val tileStyle: Int?,
         val launchEffect: Int?,
         /** .tile file name -> file content. */
         val customFiles: Map<String, String>
@@ -68,7 +68,13 @@ object LayoutBackup {
         val settings = JSONObject()
             .put("lock", AppStore.loadLock(context))
             .put("tilt", AppStore.loadTilt(context))
-            .put("glass", AppStore.loadGlass(context))
+            // "glass" stays for older builds; "tileStyle" is the
+            // current three-way surface choice.
+            .put(
+                "glass",
+                AppStore.loadTileStyle(context) == TILE_STYLE_GLASS
+            )
+            .put("tileStyle", AppStore.loadTileStyle(context))
             .put("effect", AppStore.loadEffect(context))
         val custom = JSONObject()
         val dir = CustomTiles.dir(context)
@@ -158,7 +164,16 @@ object LayoutBackup {
             tiles = tiles,
             lockTiles = optBool("lock"),
             tiltEnabled = optBool("tilt"),
-            glassMode = optBool("glass"),
+            // New backups carry tileStyle; older ones only the
+            // glass boolean, which maps to glass / normal.
+            tileStyle = if (settings?.has("tileStyle") == true) {
+                settings.optInt("tileStyle", TILE_STYLE_NORMAL)
+                    .coerceIn(0, TileStyleLabels.lastIndex)
+            } else {
+                optBool("glass")?.let {
+                    if (it) TILE_STYLE_GLASS else TILE_STYLE_NORMAL
+                }
+            },
             launchEffect = if (settings?.has("effect") == true) {
                 settings.optInt("effect", 0)
                     .coerceIn(0, LaunchEffectLabels.lastIndex)

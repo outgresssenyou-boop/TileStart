@@ -351,7 +351,10 @@ fun TileStartApp() {
     var tiltEnabled by remember { mutableStateOf(AppStore.loadTilt(context)) }
     var showLabels by remember { mutableStateOf(AppStore.loadShowLabels(context)) }
     var showSettings by remember { mutableStateOf(false) }
-    var glassMode by remember { mutableStateOf(AppStore.loadGlass(context)) }
+    var tileStyle by remember {
+        mutableStateOf(AppStore.loadTileStyle(context))
+    }
+    val glassMode = tileStyle == TILE_STYLE_GLASS
     var launchEffect by remember { mutableStateOf(AppStore.loadEffect(context)) }
 
     // Back closes the app list before anything else.
@@ -764,9 +767,9 @@ fun TileStartApp() {
             tiltEnabled = it
             AppStore.saveTilt(context, it)
         }
-        parsed.glassMode?.let {
-            glassMode = it
-            AppStore.saveGlass(context, it)
+        parsed.tileStyle?.let {
+            tileStyle = it
+            AppStore.saveTileStyle(context, it)
         }
         parsed.launchEffect?.let {
             launchEffect = it
@@ -961,7 +964,7 @@ fun TileStartApp() {
                 locked = lockTiles,
                 tiltEnabled = tiltEnabled,
                 showLabels = showLabels,
-                glassMode = glassMode,
+                tileStyle = tileStyle,
                 launchEffect = launchEffect,
                 hazeState = hazeState,
                 onShowSettings = {
@@ -995,10 +998,10 @@ fun TileStartApp() {
                 showLabels = it
                 AppStore.saveShowLabels(context, it)
             },
-            glassMode = glassMode,
-            onGlassChange = {
-                glassMode = it
-                AppStore.saveGlass(context, it)
+            tileStyle = tileStyle,
+            onTileStyleChange = {
+                tileStyle = it
+                AppStore.saveTileStyle(context, it)
             },
             launchEffect = launchEffect,
             onEffectChange = {
@@ -1293,8 +1296,8 @@ fun SettingsScreen(
     onTiltChange: (Boolean) -> Unit,
     showLabels: Boolean,
     onShowLabelsChange: (Boolean) -> Unit,
-    glassMode: Boolean,
-    onGlassChange: (Boolean) -> Unit,
+    tileStyle: Int,
+    onTileStyleChange: (Int) -> Unit,
     launchEffect: Int,
     onEffectChange: (Int) -> Unit,
     wallpaperStatus: String,
@@ -1387,24 +1390,25 @@ fun SettingsScreen(
                 Switch(checked = showLabels, onCheckedChange = onShowLabelsChange)
             }
             Spacer(Modifier.height(20.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
+            Text(
+                "タイルの表示",
+                color = Color.White,
+                fontSize = 16.sp
+            )
+            Text(
+                "ガラスはすりガラス状に背面がぼけて透け、" +
+                    "透明は塗りなしで枠だけになり背景がそのまま出ます",
+                color = Color.Gray,
+                fontSize = 12.sp
+            )
+            TileStyleLabels.forEachIndexed { index, label ->
+                TextButton(onClick = { onTileStyleChange(index) }) {
                     Text(
-                        "タイルの質感（フロスト）",
+                        (if (index == tileStyle) "● " else "○ ") + label,
                         color = Color.White,
                         fontSize = 16.sp
                     )
-                    Text(
-                        "タイルがすりガラス状になり、背面がぼけて透けます",
-                        color = Color.Gray,
-                        fontSize = 12.sp
-                    )
                 }
-                Switch(checked = glassMode, onCheckedChange = onGlassChange)
             }
             Text(
                 "壁紙の取り込み：$wallpaperStatus",
@@ -1550,11 +1554,13 @@ fun StartScreen(
     locked: Boolean,
     tiltEnabled: Boolean,
     showLabels: Boolean,
-    glassMode: Boolean,
+    tileStyle: Int,
     launchEffect: Int,
     hazeState: HazeState,
     onShowSettings: () -> Unit
 ) {
+    val glassMode = tileStyle == TILE_STYLE_GLASS
+    val clearMode = tileStyle == TILE_STYLE_CLEAR
     // Launch effect: on tap, tiles animate away (style depends on
     // launchEffect) and the app launches partway through the animation
     // instead of after it, so the tap feels responsive.
@@ -2469,6 +2475,12 @@ fun StartScreen(
                                             index = index
                                         )
                                     }
+                                } else if (clearMode && tile.widgetId < 0) {
+                                    // Clear mode: no fill and no
+                                    // fake-thickness silhouette; the
+                                    // face draws only a frame over
+                                    // the background. Widgets keep
+                                    // the silhouette below.
                                 } else {
                                     // Fake thickness: a darkened silhouette
                                     // of the tile peeking out on the side the
@@ -2655,7 +2667,7 @@ fun StartScreen(
                                             modifier = Modifier.fillMaxSize(),
                                             tiltXState = tiltXState,
                                             tiltYState = tiltYState,
-                                            glassMode = glassMode,
+                                            clearMode = clearMode,
                                             externalFrost = glassMode
                                         )
                                     }
@@ -2727,6 +2739,7 @@ fun StartScreen(
                                                 tiltYState = tiltYState,
                                             showLabels = showLabels,
                                                 glassMode = glassMode,
+                                                clearMode = clearMode,
                                                 hazeState = hazeState,
                                                 externalFrost = glassMode
                                             )
@@ -2986,6 +2999,7 @@ fun TileView(
     tiltYState: State<Float>? = null,
     showLabels: Boolean = true,
     glassMode: Boolean = false,
+    clearMode: Boolean = false,
     hazeState: HazeState? = null,
     externalFrost: Boolean = false
 ) {
@@ -3019,6 +3033,9 @@ fun TileView(
                     // us, so we stay transparent and only carry the icon
                     // and label.
                     externalFrost -> Modifier
+                    // Clear mode: no fill at all; the frame below
+                    // is the whole surface (Windows Phone style).
+                    clearMode -> Modifier
                     glassMode && hazeState != null -> Modifier.hazeBlur(
                         input = HazeInput.Sources(hazeState),
                         style = frostStyle
@@ -3053,6 +3070,19 @@ fun TileView(
                                 Color.Transparent
                             )
                         )
+                    )
+            )
+        }
+        if (clearMode) {
+            // Frame only: a translucent white border over the
+            // untouched background.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .border(
+                        1.5.dp,
+                        Color.White.copy(alpha = 0.55f),
+                        RoundedCornerShape(6.dp)
                     )
             )
         }
@@ -3448,7 +3478,7 @@ fun CustomTileView(
     modifier: Modifier = Modifier,
     tiltXState: State<Float>? = null,
     tiltYState: State<Float>? = null,
-    glassMode: Boolean = false,
+    clearMode: Boolean = false,
     externalFrost: Boolean = false
 ) {
     val bg = Color(TilePalette[tile.colorIndex % TilePalette.size])
@@ -3456,12 +3486,28 @@ fun CustomTileView(
         modifier
             .launchEffectLayer(effect, flipProgress, index, isFlipTarget)
             .then(
-                if (externalFrost) Modifier else Modifier.background(bg)
+                // Clear mode: no fill, frame only (drawn below).
+                if (externalFrost || clearMode) {
+                    Modifier
+                } else {
+                    Modifier.background(bg)
+                }
             )
             .clickable(onClick = onClick)
     ) {
         val fontScale = (minOf(maxWidth, maxHeight) / 110.dp)
             .coerceIn(0.5f, 1f)
+        if (clearMode) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .border(
+                        1.5.dp,
+                        Color.White.copy(alpha = 0.55f),
+                        RoundedCornerShape(6.dp)
+                    )
+            )
+        }
         Box(
             Modifier
                 .fillMaxSize()
