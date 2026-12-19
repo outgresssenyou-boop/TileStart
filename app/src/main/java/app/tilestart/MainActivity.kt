@@ -1727,6 +1727,86 @@ fun StartScreen(
                 onDraggingChanged(false)
             }
 
+            // Sequential-shift proposal (iOS-style): walk the dragged
+            // tile from its start cell to the drop cell one cell at a
+            // time (horizontal leg first, then vertical). Each tile the
+            // dragged tile steps onto slides back toward the vacated
+            // start by the dragged tile's span along that axis, so
+            // tiles between start and target shuffle along in order
+            // instead of one tile swapping all the way back. With
+            // a b c in a row, dragging c onto b gives a c b, and
+            // continuing onto a gives c a b: b stays put on the second
+            // step rather than snapping back to the middle. Returns
+            // the changed positions (dragged tile included), or null
+            // when the result would be inconsistent (out of bounds or
+            // overlapping, e.g. a small tile stepping onto a larger
+            // one); callers then fall back to push / swap. Pure, like
+            // pushProposal, so preview and drop share the result.
+            fun shiftProposal(
+                dragged: TileItem,
+                tc: Int,
+                tr: Int
+            ): Map<String, Pair<Int, Int>>? {
+                if (tc == dragStartCol && tr == dragStartRow) return null
+                val positions = tiles.associate {
+                    it.key to (it.col to it.row)
+                }.toMutableMap()
+                var curCol = dragStartCol
+                var curRow = dragStartRow
+                while (curCol != tc || curRow != tr) {
+                    val stepCol = when {
+                        curCol < tc -> 1
+                        curCol > tc -> -1
+                        else -> 0
+                    }
+                    val stepRow = if (stepCol != 0) 0 else when {
+                        curRow < tr -> 1
+                        curRow > tr -> -1
+                        else -> 0
+                    }
+                    val nextCol = curCol + stepCol
+                    val nextRow = curRow + stepRow
+                    val overlapped = tiles.filter { t ->
+                        t.key != dragged.key && rectsOverlap(
+                            positions.getValue(t.key).first,
+                            positions.getValue(t.key).second,
+                            t.size,
+                            nextCol, nextRow, dragged.size
+                        )
+                    }
+                    for (t in overlapped) {
+                        val (c, r) = positions.getValue(t.key)
+                        positions[t.key] =
+                            (c - stepCol * dragged.size.colSpan) to
+                                (r - stepRow * dragged.size.rowSpan)
+                    }
+                    curCol = nextCol
+                    curRow = nextRow
+                    positions[dragged.key] = curCol to curRow
+                }
+                for (t in tiles) {
+                    val (c, r) = positions.getValue(t.key)
+                    if (c < 0 || r < 0 || c + t.size.colSpan > 6) {
+                        return null
+                    }
+                }
+                for (a in tiles) {
+                    val (ac, ar) = positions.getValue(a.key)
+                    for (b in tiles) {
+                        if (b.key <= a.key) continue
+                        val (bc, br) = positions.getValue(b.key)
+                        if (rectsOverlap(ac, ar, a.size, bc, br, b.size)) {
+                            return null
+                        }
+                    }
+                }
+                val changed = positions.filter { (k, pos) ->
+                    val t = tiles.first { it.key == k }
+                    k == dragged.key || t.col != pos.first || t.row != pos.second
+                }
+                return if (changed.size <= 1) null else changed
+            }
+
             // Compute where tiles would end up if the dragged tile were
             // dropped at (tc, tr): tiles overlapped by the drop target are
             // shoved in the drag direction, cascading into further tiles.
@@ -1792,7 +1872,8 @@ fun StartScreen(
                 dc: Int,
                 dr: Int
             ): Boolean {
-                val proposed = pushProposal(dragged, tc, tr, dc, dr)
+                val proposed = shiftProposal(dragged, tc, tr)
+                    ?: pushProposal(dragged, tc, tr, dc, dr)
                     ?: return false
                 for ((k, pos) in proposed) {
                     val t = tiles.firstOrNull { it.key == k } ?: continue
@@ -1806,8 +1887,9 @@ fun StartScreen(
 
             // Live preview positions while dragging: where each existing
             // tile should dodge to for the current snapped drop cell.
-            // Mirrors endDrag exactly (push first, single-tile swap as
-            // fallback, free area = nobody moves), so the animation
+            // Mirrors endDrag exactly (sequential shift first, then
+            // push, single-tile swap as fallback, free area = nobody
+            // moves), so the animation
             // settles into the layout the drop will actually produce.
             fun dragPreviewPositions(
                 dragged: TileItem
@@ -1819,6 +1901,7 @@ fun StartScreen(
                 if (tiles.isAreaFree(tc, tr, dragged.size, setOf(dragged.key))) {
                     return emptyMap()
                 }
+                shiftProposal(dragged, tc, tr)?.let { return it }
                 pushProposal(
                     dragged, tc, tr, tc - dragStartCol, tr - dragStartRow
                 )?.let { return it }
