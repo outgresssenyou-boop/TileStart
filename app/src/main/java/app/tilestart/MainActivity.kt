@@ -124,6 +124,7 @@ import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.min
@@ -1593,6 +1594,11 @@ fun StartScreen(
     var dragVisual by remember { mutableStateOf(Offset.Zero) }
     var dragStartCol by remember { mutableStateOf(0) }
     var dragStartRow by remember { mutableStateOf(0) }
+    // Snapped drop cell, updated in dragBy with hysteresis (see
+    // there) instead of plain rounding, so hovering on a cell
+    // boundary does not flip the preview back and forth.
+    var snapCol by remember { mutableStateOf(0) }
+    var snapRow by remember { mutableStateOf(0) }
     var dragDistance by remember { mutableStateOf(0f) }
     var dragStartTime by remember { mutableStateOf(0L) }
     // Edit mode covers widget tiles with our own touch surface: many
@@ -1695,13 +1701,9 @@ fun StartScreen(
             fun tileHeight(size: TileSize) =
                 cellDp * size.rowSpan + gapDp * (size.rowSpan - 1)
 
-            fun snappedCell(tile: TileItem): Pair<Int, Int> {
-                val c = ((dragVisual.x - padPx) / unitPx).roundToInt()
-                    .coerceIn(0, 6 - tile.size.colSpan)
-                val r = ((dragVisual.y - padTopPx) / unitPx).roundToInt()
-                    .coerceAtLeast(0)
-                return c to r
-            }
+            fun snappedCell(tile: TileItem): Pair<Int, Int> =
+                snapCol.coerceIn(0, 6 - tile.size.colSpan) to
+                    snapRow.coerceAtLeast(0)
 
             fun currentTile(key: String): TileItem? =
                 tiles.firstOrNull { it.key == key }
@@ -1711,6 +1713,8 @@ fun StartScreen(
                 dragKey = key
                 dragStartCol = tile.col
                 dragStartRow = tile.row
+                snapCol = tile.col
+                snapRow = tile.row
                 dragVisual = cellOffset(tile.col, tile.row)
                 dragDistance = 0f
                 dragStartTime = System.currentTimeMillis()
@@ -1720,6 +1724,22 @@ fun StartScreen(
             fun dragBy(amount: Offset) {
                 dragVisual += amount
                 dragDistance += amount.getDistance()
+                // Hysteresis: the snapped cell only changes once the
+                // tile's top-left passes the midpoint between cells
+                // by a margin (0.5 + 0.12 cells), so finger jitter
+                // on a boundary cannot flip the dodge preview (and
+                // the tiles animating to it) back and forth.
+                val tile = dragKey?.let { currentTile(it) } ?: return
+                val fx = (dragVisual.x - padPx) / unitPx
+                val fy = (dragVisual.y - padTopPx) / unitPx
+                var c = snapCol
+                while (fx > c + 0.62f) c++
+                while (fx < c - 0.62f) c--
+                snapCol = c.coerceIn(0, 6 - tile.size.colSpan)
+                var r = snapRow
+                while (fy > r + 0.62f) r++
+                while (fy < r - 0.62f) r--
+                snapRow = r.coerceAtLeast(0)
             }
 
             fun cancelDrag() {
@@ -1863,18 +1883,157 @@ fun StartScreen(
                 return proposed
             }
 
-            // Apply the pushed layout; false (changing nothing) when the
-            // proposal is inconsistent.
-            fun tryPush(
+            // Single-tile swap proposal: the one overlapped tile
+            // takes the dragged tile's start cell. Null unless the
+            // result is overlap-free. The dragged tile's target must
+            // not still overlap the other tile at the start cell:
+            // with a 2-wide tile dropped half a cell onto its
+            // neighbour (a b c, c onto the b/c boundary), swapping
+            // b into c's start cell leaves b and c sharing a cell,
+            // which used to be applied as an overlapping layout.
+            fun swapProposal(
                 dragged: TileItem,
                 tc: Int,
-                tr: Int,
-                dc: Int,
-                dr: Int
+                tr: Int
+            ): Map<String, Pair<Int, Int>>? {
+                val overlapped = tiles.filter {
+                    it.key != dragged.key && it.overlaps(tc, tr, dragged.size)
+                }
+                if (overlapped.size != 1) return null
+                val other = overlapped[0]
+                if (dragStartCol + other.size.colSpan > 6) return null
+                if (!tiles.isAreaFree(
+                        dragStartCol, dragStartRow, other.size,
+                        setOf(dragged.key, other.key)
+                    )
+                ) {
+                    return null
+                }
+                if (rectsOverlap(
+                        tc, tr, dragged.size,
+                        dragStartCol, dragStartRow, other.size
+                    )
+                ) {
+                    return null
+                }
+                return mapOf(
+                    other.key to (dragStartCol to dragStartRow),
+                    dragged.key to (tc to tr)
+                )
+            }
+
+            // Outcome of dropping at (tc, tr): the changed positions
+            // (empty when the area is free or it is the start cell),
+            // or null when no overlap-free layout exists there.
+            // Sequential shift first, then push, then single swap.
+            fun outcomeProposal(
+                dragged: TileItem,
+                tc: Int,
+                tr: Int
+            ): Map<String, Pair<Int, Int>>? {
+                if (tc == dragStartCol && tr == dragStartRow) {
+                    return emptyMap()
+                }
+                if (tiles.isAreaFree(tc, tr, dragged.size, setOf(dragged.key))) {
+                    return emptyMap()
+                }
+                return shiftProposal(dragged, tc, tr)
+                    ?: pushProposal(
+                        dragged, tc, tr,
+                        tc - dragStartCol, tr - dragStartRow
+                    )
+                    ?: swapProposal(dragged, tc, tr)
+            }
+
+            // The cell the drop will actually use. Some snapped
+            // cells have no valid outcome at all: a 2-wide tile
+            // dragged across a b c passes through the in-between
+            // cells (c half onto b, then half onto a), where the
+            // shift result overlaps and no swap fits. Previewing
+            // those cells as "nobody moves" made b glide back to
+            // its original cell for a moment before dodging again.
+            // Instead, fall back to the nearest cell with a valid
+            // outcome, preferring the direction of travel, so the
+            // preview (and the drop) settle on c a b / a c b and
+            // the in-between tiles never snap back.
+            fun effectiveCell(dragged: TileItem): Pair<Int, Int> {
+                val (tc, tr) = snappedCell(dragged)
+                if (outcomeProposal(dragged, tc, tr) != null) {
+                    return tc to tr
+                }
+                var best: Pair<Int, Int>? = null
+                var bestDist = Int.MAX_VALUE
+                var bestPenalty = Int.MAX_VALUE
+                for (dc in -2..2) {
+                    for (dr in -2..2) {
+                        if (dc == 0 && dr == 0) continue
+                        val c = tc + dc
+                        val r = tr + dr
+                        if (c < 0 || r < 0 ||
+                            c + dragged.size.colSpan > 6
+                        ) {
+                            continue
+                        }
+                        if (outcomeProposal(dragged, c, r) == null) {
+                            continue
+                        }
+                        var penalty = 0
+                        if (dc != 0) {
+                            penalty += if (tc == dragStartCol) {
+                                1
+                            } else if ((dc > 0) != (tc > dragStartCol)) {
+                                1
+                            } else {
+                                0
+                            }
+                        }
+                        if (dr != 0) {
+                            penalty += if (tr == dragStartRow) {
+                                1
+                            } else if ((dr > 0) != (tr > dragStartRow)) {
+                                1
+                            } else {
+                                0
+                            }
+                        }
+                        val dist = abs(dc) + abs(dr)
+                        if (dist < bestDist ||
+                            (dist == bestDist && penalty < bestPenalty)
+                        ) {
+                            best = c to r
+                            bestDist = dist
+                            bestPenalty = penalty
+                        }
+                    }
+                }
+                return best ?: (dragStartCol to dragStartRow)
+            }
+
+            // Apply a proposed layout, but only after verifying the
+            // full result is in bounds and overlap-free; false
+            // (changing nothing) otherwise. Last line of defence
+            // so a drop can never persist overlapping tiles.
+            fun applyProposal(
+                proposed: Map<String, Pair<Int, Int>>
             ): Boolean {
-                val proposed = shiftProposal(dragged, tc, tr)
-                    ?: pushProposal(dragged, tc, tr, dc, dr)
-                    ?: return false
+                fun posOf(t: TileItem): Pair<Int, Int> =
+                    proposed[t.key] ?: (t.col to t.row)
+                for (t in tiles) {
+                    val (c, r) = posOf(t)
+                    if (c < 0 || r < 0 || c + t.size.colSpan > 6) {
+                        return false
+                    }
+                }
+                for (a in tiles) {
+                    val (ac, ar) = posOf(a)
+                    for (b in tiles) {
+                        if (b.key <= a.key) continue
+                        val (bc, br) = posOf(b)
+                        if (rectsOverlap(ac, ar, a.size, bc, br, b.size)) {
+                            return false
+                        }
+                    }
+                }
                 for ((k, pos) in proposed) {
                     val t = tiles.firstOrNull { it.key == k } ?: continue
                     if (t.col != pos.first || t.row != pos.second) {
@@ -1885,75 +2044,34 @@ fun StartScreen(
                 return true
             }
 
-            // Live preview positions while dragging: where each existing
-            // tile should dodge to for the current snapped drop cell.
-            // Mirrors endDrag exactly (sequential shift first, then
-            // push, single-tile swap as fallback, free area = nobody
-            // moves), so the animation
-            // settles into the layout the drop will actually produce.
+            // Live preview positions while dragging: where each
+            // existing tile should dodge to for the effective drop
+            // cell. Same outcome calculation as endDrag, so the
+            // animation settles into the layout the drop produces.
             fun dragPreviewPositions(
                 dragged: TileItem
             ): Map<String, Pair<Int, Int>> {
-                val (tc, tr) = snappedCell(dragged)
-                if (tc == dragStartCol && tr == dragStartRow) {
-                    return emptyMap()
-                }
-                if (tiles.isAreaFree(tc, tr, dragged.size, setOf(dragged.key))) {
-                    return emptyMap()
-                }
-                shiftProposal(dragged, tc, tr)?.let { return it }
-                pushProposal(
-                    dragged, tc, tr, tc - dragStartCol, tr - dragStartRow
-                )?.let { return it }
-                val overlapped = tiles.filter {
-                    it.key != dragged.key && it.overlaps(tc, tr, dragged.size)
-                }
-                if (overlapped.size == 1) {
-                    val other = overlapped[0]
-                    val swapFits =
-                        dragStartCol + other.size.colSpan <= 6 &&
-                            tiles.isAreaFree(
-                                dragStartCol, dragStartRow,
-                                other.size,
-                                setOf(dragged.key, other.key)
-                            )
-                    if (swapFits) {
-                        return mapOf(other.key to (dragStartCol to dragStartRow))
-                    }
-                }
-                return emptyMap()
+                val (tc, tr) = effectiveCell(dragged)
+                return outcomeProposal(dragged, tc, tr) ?: emptyMap()
             }
 
             fun endDrag(key: String, allowMenu: Boolean) {
                 val tile = currentTile(key)
                 if (tile != null) {
-                    val (tc, tr) = snappedCell(tile)
+                    val (tc, tr) = effectiveCell(tile)
                     val sameCell = tc == dragStartCol && tr == dragStartRow
                     if (!sameCell) {
-                        val dc = tc - dragStartCol
-                        val dr = tr - dragStartRow
-                        if (tiles.isAreaFree(tc, tr, tile.size, setOf(tile.key))) {
-                            onRelocate(tile, tc, tr)
-                            onPersist()
-                        } else if (!tryPush(tile, tc, tr, dc, dr)) {
-                            val overlapped = tiles.filter {
-                                it.key != tile.key && it.overlaps(tc, tr, tile.size)
-                            }
-                            if (overlapped.size == 1) {
-                                val other = overlapped[0]
-                                val swapFits =
-                                    dragStartCol + other.size.colSpan <= 6 &&
-                                        tiles.isAreaFree(
-                                            dragStartCol, dragStartRow,
-                                            other.size,
-                                            setOf(tile.key, other.key)
-                                        )
-                                if (swapFits) {
-                                    onRelocate(other, dragStartCol, dragStartRow)
-                                    onRelocate(tile, tc, tr)
-                                    onPersist()
+                        val outcome = outcomeProposal(tile, tc, tr)
+                        if (outcome != null) {
+                            // Empty outcome = free area: only the
+                            // dragged tile itself moves.
+                            applyProposal(
+                                if (outcome.isEmpty()) {
+                                    mapOf(tile.key to (tc to tr))
+                                } else {
+                                    outcome
                                 }
-                            }
+                            )
                         }
                     }
                     val quick = System.currentTimeMillis() - dragStartTime < 700
@@ -1989,7 +2107,7 @@ fun StartScreen(
                         dragPreviewPositions(it)
                     } ?: emptyMap()
                     if (dragged != null) {
-                        val (pc, pr) = snappedCell(dragged)
+                        val (pc, pr) = effectiveCell(dragged)
                         Box(
                             Modifier
                                 .offset(
