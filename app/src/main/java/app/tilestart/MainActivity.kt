@@ -200,9 +200,9 @@ class MainActivity : ComponentActivity() {
      * always available; no version guard needed.
      */
     private fun requestMaxRefreshRate() {
-        val display = display ?: return
-        val current = display.mode
-        val maxRate = display.supportedModes
+        val disp = display ?: return
+        val current = disp.mode
+        val maxRate = disp.supportedModes
             .filter {
                 it.physicalWidth == current.physicalWidth &&
                     it.physicalHeight == current.physicalHeight
@@ -2312,7 +2312,7 @@ fun StartScreen(
                                             tile = tile,
                                             hazeState = hazeState,
                                             modifier = Modifier.fillMaxSize(),
-                                            flipProgress = flip,
+                                            flipProgress = { flip.value },
                                             effect = launchEffect,
                                             isFlipTarget = tile.key == flipKey,
                                             index = index
@@ -2491,7 +2491,7 @@ fun StartScreen(
                                             tile = tile,
                                             def = customDefs[tile.pkg],
                                             index = index,
-                                            flipProgress = flip,
+                                            flipProgress = { flip.value },
                                             effect = launchEffect,
                                             isFlipTarget = tile.key == flipKey,
                                             onClick = {
@@ -2558,7 +2558,7 @@ fun StartScreen(
                                                 tile = tile,
                                                 app = app,
                                                 index = index,
-                                                flipProgress = flip,
+                                                flipProgress = { flip.value },
                                                 effect = launchEffect,
                                                 isFlipTarget = tile.key == flipKey,
                                                 onClick = {
@@ -2653,7 +2653,7 @@ fun FrostLayer(
     tile: TileItem,
     hazeState: HazeState,
     modifier: Modifier = Modifier,
-    flipProgress: State<Float>,
+    flipProgress: () -> Float,
     effect: Int = EFFECT_TURNSTILE,
     isFlipTarget: Boolean = false,
     index: Int = 0
@@ -2734,14 +2734,14 @@ fun FrostLayer(
  */
 fun Modifier.launchEffectLayer(
     effect: Int,
-    flipProgress: State<Float>,
+    flipProgress: () -> Float,
     index: Int,
     isFlipTarget: Boolean
 ): Modifier = graphicsLayer {
     // Read in the draw phase: the launch animation then moves tiles
     // without recomposing them every frame. The per-tile stagger is
     // derived here from the index, as callers used to compute it.
-    val progress = flipProgress.value
+    val progress = flipProgress()
     val delayFrac = ((index % 6) * 0.05f + (index / 6) * 0.02f)
         .coerceAtMost(0.5f)
     val cascadeP = ((progress - delayFrac) / 0.5f).coerceIn(0f, 1f)
@@ -2773,7 +2773,7 @@ fun TileView(
     tile: TileItem,
     app: AppInfo,
     index: Int,
-    flipProgress: State<Float>,
+    flipProgress: () -> Float,
     effect: Int = EFFECT_TURNSTILE,
     isFlipTarget: Boolean = false,
     onClick: () -> Unit,
@@ -3211,7 +3211,7 @@ fun CustomTileView(
     tile: TileItem,
     def: CustomTileDef?,
     index: Int,
-    flipProgress: State<Float>,
+    flipProgress: () -> Float,
     effect: Int = EFFECT_TURNSTILE,
     isFlipTarget: Boolean = false,
     onClick: () -> Unit,
