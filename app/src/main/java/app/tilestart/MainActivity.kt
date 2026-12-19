@@ -905,7 +905,10 @@ fun TileStartApp() {
                             .filter { it.kind == TileKind.CUSTOM }
                             .map { it.pkg }.toSet(),
                         onPinCustom = { def ->
-                            if (tiles.none {
+                            // Panel lock: no adding tiles from the
+                            // app list either (guarded here as well
+                            // as in the list UI).
+                            if (!lockTiles && tiles.none {
                                     it.kind == TileKind.CUSTOM &&
                                         it.pkg == def.fileName
                                 }
@@ -921,7 +924,7 @@ fun TileStartApp() {
                                 )
                                 persist()
                             }
-                            showAppList = false
+                            if (!lockTiles) showAppList = false
                         },
                         backgroundColor = if (bgChoice == BG_WALLPAPER) {
                             Color(0xFF101418)
@@ -931,6 +934,7 @@ fun TileStartApp() {
                         pinned = tiles.map { it.pkg }.toSet(),
                         onAppClick = { launch(it.pkg) },
                         onPin = { app ->
+                            if (!lockTiles) {
                             val (fc, fr) = tiles.firstFit(TileSize.MEDIUM)
                             tiles += TileItem(
                                 pkg = app.pkg,
@@ -941,9 +945,11 @@ fun TileStartApp() {
                             )
                             persist()
                             showAppList = false
+                            }
                         },
                         // Clear of the dock and its tap dead zone.
-                        bottomPadding = 112.dp
+                        bottomPadding = 112.dp,
+                        locked = lockTiles
                     )
                 },
                 onAddWidget = {
@@ -1050,10 +1056,11 @@ fun TileStartApp() {
             TileMenuDialog(
                 tile = tile,
                 isWidget = tile.widgetId >= 0,
+                locked = lockTiles,
                 onDismiss = { menuTileKey = null },
                 onResize = { newSize ->
                     val index = tiles.indexOfFirst { it.key == key }
-                    if (index >= 0) {
+                    if (!lockTiles && index >= 0) {
                         val current = tiles[index]
                         val resized = current.copy(size = newSize)
                         val fitsHere = resized.col + resized.size.colSpan <= 6 &&
@@ -1074,7 +1081,7 @@ fun TileStartApp() {
                 },
                 onRecolor = { idx ->
                     val index = tiles.indexOfFirst { it.key == key }
-                    if (index >= 0) {
+                    if (!lockTiles && index >= 0) {
                         tiles[index] = tiles[index].copy(colorIndex = idx)
                         persist()
                     }
@@ -1082,7 +1089,7 @@ fun TileStartApp() {
                 },
                 onUnpin = {
                     val index = tiles.indexOfFirst { it.key == key }
-                    if (index >= 0) {
+                    if (!lockTiles && index >= 0) {
                         val current = tiles[index]
                         if (current.widgetId >= 0) widgets.delete(current.widgetId)
                         tiles.removeAt(index)
@@ -3047,7 +3054,8 @@ fun AppListScreen(
     bottomPadding: Dp = 0.dp,
     customDefs: List<CustomTileDef> = emptyList(),
     pinnedCustom: Set<String> = emptySet(),
-    onPinCustom: (CustomTileDef) -> Unit = {}
+    onPinCustom: (CustomTileDef) -> Unit = {},
+    locked: Boolean = false
 ) {
     LazyColumn(
         Modifier
@@ -3070,7 +3078,8 @@ fun AppListScreen(
                 modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp)
             )
             Text(
-                "長押しでスタートにピン留め",
+                if (locked) "パネル固定中はピン留めできません"
+                else "長押しでスタートにピン留め",
                 color = Color.Gray,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(start = 16.dp, bottom = 8.dp)
@@ -3088,7 +3097,8 @@ fun AppListScreen(
                     )
                 )
                 Text(
-                    "タップでスタートに配置（.tileファイルで定義）",
+                    if (locked) "パネル固定中は配置できません"
+                    else "タップでスタートに配置（.tileファイルで定義）",
                     color = Color.Gray,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(start = 16.dp, bottom = 8.dp)
@@ -3098,7 +3108,10 @@ fun AppListScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clickable { onPinCustom(def) }
+                        // Locked: custom tiles cannot be added;
+                        // grey the row out and disable the tap.
+                        .graphicsLayer { alpha = if (locked) 0.35f else 1f }
+                        .clickable(enabled = !locked) { onPinCustom(def) }
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -3167,7 +3180,9 @@ fun AppListScreen(
                     .fillMaxWidth()
                     .combinedClickable(
                         onClick = { onAppClick(app) },
-                        onLongClick = { if (app.pkg !in pinned) onPin(app) }
+                        onLongClick = {
+                            if (!locked && app.pkg !in pinned) onPin(app)
+                        }
                     )
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -3242,6 +3257,7 @@ fun tileSizeLabel(size: TileSize): String = when (size) {
 fun TileMenuDialog(
     tile: TileItem,
     isWidget: Boolean,
+    locked: Boolean = false,
     onDismiss: () -> Unit,
     onResize: (TileSize) -> Unit,
     onRecolor: (Int) -> Unit,
@@ -3259,6 +3275,15 @@ fun TileMenuDialog(
             // Scrollable: with memo body + tap target fields the
             // dialog is taller than some screens.
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (locked) {
+                    // Panel lock freezes layout: size, color and
+                    // unpin are disabled below (memo body and tap
+                    // target stay editable: they are content).
+                    Text(
+                        "パネル固定中はサイズ・色・ピン留め解除はできません",
+                        fontSize = 13.sp, color = Color.Gray
+                    )
+                }
                 // Resizing applies to widget tiles too: the tile's cell
                 // span changes and the widget view is re-measured with
                 // the new dimensions (updateAppWidgetSize). Only the
@@ -3269,7 +3294,10 @@ fun TileMenuDialog(
                 TileSize.entries.chunked(3).forEach { rowSizes ->
                     Row {
                         for (s in rowSizes) {
-                            TextButton(onClick = { onResize(s) }) {
+                            TextButton(
+                                onClick = { onResize(s) },
+                                enabled = !locked
+                            ) {
                                 Text(
                                     if (s == tile.size) {
                                         "● " + tileSizeLabel(s)
@@ -3301,7 +3329,12 @@ fun TileMenuDialog(
                                             else Color.Gray,
                                             CircleShape
                                         )
-                                        .clickable { onRecolor(idx) }
+                                        .graphicsLayer {
+                                            alpha = if (locked) 0.35f else 1f
+                                        }
+                                        .clickable(enabled = !locked) {
+                                            onRecolor(idx)
+                                        }
                                 )
                             }
                         }
@@ -3319,7 +3352,7 @@ fun TileMenuDialog(
                     OutlinedTextField(value = tapText, onValueChange = { tapText = it }, singleLine = true)
                     TextButton(onClick = { onSetTap(tapText.trim()) }) { Text("タップ先を保存") }
                 }
-                TextButton(onClick = onUnpin) {
+                TextButton(onClick = onUnpin, enabled = !locked) {
                     Text(if (isWidget) "ウィジェットを削除する" else "ピン留めを外す")
                 }
             }
