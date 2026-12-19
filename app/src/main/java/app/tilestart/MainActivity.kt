@@ -770,6 +770,7 @@ fun TileStartApp() {
         parsed.lockTiles?.let {
             lockTiles = it
             AppStore.saveLock(context, it)
+            editMode = !it
         }
         parsed.tiltEnabled?.let {
             tiltEnabled = it
