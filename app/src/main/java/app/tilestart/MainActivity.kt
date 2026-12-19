@@ -1922,13 +1922,21 @@ fun StartScreen(
                 )
             }
 
-            // Relocate proposal: overlapped tiles (typically large
+            // Relocate proposal: overlapped tiles escape to the
+            // nearest free area, preferring spots toward the
+            // dragged tile's start cell. This exists for large
             // widget tiles, which shift/push/swap cannot move
-            // without overlap) escape to the nearest free area,
-            // preferring spots toward the dragged tile's start
-            // cell. This keeps widgets inside the dodge preview
-            // and animation like normal tiles instead of leaving
-            // them immovable while the dragged tile overlaps them.
+            // without overlap, so it only fires when a widget is
+            // involved (dragged or overlapped). Between normal
+            // tiles it must not fire: at in-between cells where
+            // shift/push fail, it used to fling the overlapped
+            // neighbour to the nearest free area far away
+            // (a b c, c onto b sending b across the screen)
+            // instead of letting effectiveCell settle on the
+            // neighbouring valid cell. The escape distance is
+            // also capped, so even a widget only dodges nearby;
+            // if no spot fits within the cap, the drop falls
+            // back to the nearest cell with a valid outcome.
             fun relocateProposal(
                 dragged: TileItem,
                 tc: Int,
@@ -1938,6 +1946,11 @@ fun StartScreen(
                     it.key != dragged.key && it.overlaps(tc, tr, dragged.size)
                 }
                 if (overlapped.isEmpty()) return null
+                if (dragged.kind != TileKind.WIDGET &&
+                    overlapped.none { it.kind == TileKind.WIDGET }
+                ) {
+                    return null
+                }
                 val proposed = mutableMapOf(dragged.key to (tc to tr))
                 fun posOf(t: TileItem): Pair<Int, Int> =
                     proposed[t.key] ?: (t.col to t.row)
@@ -1955,14 +1968,18 @@ fun StartScreen(
                 for (t in overlapped) {
                     var best: Pair<Int, Int>? = null
                     var bestScore = Int.MAX_VALUE
-                    val maxRow = (tiles.maxOfOrNull {
-                        it.row + it.size.rowSpan
-                    } ?: 0) + t.size.rowSpan + 2
-                    for (r in 0..maxRow) {
+                    // Manhattan cap on the escape distance: a
+                    // large widget may need to move by roughly
+                    // its own span to clear the dragged tile,
+                    // but never across the whole screen.
+                    val maxDist = t.size.colSpan + t.size.rowSpan + 2
+                    val maxRow = t.row + maxDist
+                    for (r in maxOf(0, t.row - maxDist)..maxRow) {
                         for (c in 0..(6 - t.size.colSpan)) {
                             if (c == t.col && r == t.row) continue
-                            if (!freeAt(t, c, r)) continue
                             val dist = abs(c - t.col) + abs(r - t.row)
+                            if (dist > maxDist) continue
+                            if (!freeAt(t, c, r)) continue
                             val towardStart =
                                 abs(c - dragStartCol) + abs(r - dragStartRow)
                             val score = dist * 4 + towardStart
